@@ -48,7 +48,7 @@ function showTip(e,text){
 }
 function hideTip(){const t=document.getElementById('charttip');if(t)t.style.display='none';}
 function drawLines(el, items, opts){
-  const W=680,H=opts.h||210,padL=52,padB=24,padT=10,padR=12;
+  const W=680,H=opts.h||210,padL=66,padB=24,padT=10,padR=12;
   const all=items.flatMap(it=>it.values.map((v,i)=>({v:v,y:YEARS[i]}))).filter(p=>p.v!=null);
   if(!all.length){el.innerHTML="";return;}
   let rawMax=Math.max(...all.map(p=>p.v));
