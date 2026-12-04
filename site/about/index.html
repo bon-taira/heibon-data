@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>このサイトについて・編集方針 | 平凡生活データ</title>
+<link rel="stylesheet" href="../style.css"></head><body>
+<header class="site"><div class="wrap"><div class="site-name"><a href="../index.html">平凡生活データ</a></div>
+<div class="site-sub">市区町村別の公表データを、実数のまま、出典と一緒に置く場所です。</div></div></header>
+<div class="wrap"><nav class="crumbs"><a href="../index.html">トップ</a> ＞ このサイトについて</nav>
+<h1>このサイトについて・編集方針</h1>
+<h2>何をする場所か</h2>
+<p>国の統計などの公表データを、市区町村別に整理して置く場所です。記事ではなく「データが置いてある場所」を目指し、1データセットずつ増やしていきます。</p>
+<h2>編集方針</h2>
+<p>・データの正本はCSVとし、GitHubリポジトリ（bon-taira/heibon-data）で公開します。APIの提供終了でデータが見られなくなる事態を避けるためです。<br>
+・合併前の自治体の値は、当時の自治体のまま残します。現在の境界に合わせた合算は「参考系列」として区別します。<br>
+・訂正した場合は、どの値を・何から何へ・なぜ直したかを履歴に残します。</p>
+<h2>小さい数字の扱い</h2>
+<p>・単年の実数を主役にします。5年合計や移動平均で実数が見えなくなる見せ方はしません。<br>
+・変化は割合（％）ではなく、人数の差で示します。前年が20人未満の自治体では、割合は計算も表示もしません。<br>
+・0人は「0」と明示し、公表されていない・不明・対象外とは区別します。<br>
+・順位付け（ランキング）はしません。自動生成の文章で「急増」「激減」「倍増」のような言葉は使いません。</p>
+<h2>ライセンスと引用</h2>
+<p>このサイトのデータセット（加工部分）は CC BY 4.0 で公開します。引用の際は、元の統計名と「平凡生活が整理したもの」であることの両方を明記してください。恒久的な引用先としては、このサイトのURLではなく、GitHubリポジトリと各Releaseを使ってください。</p>
+<h2>運営</h2>
+<p>平凡生活（平 ぼん）が個人で運営しています。</p>
+<footer class="site"><div>データの正本は GitHub リポジトリ <a href="https://github.com/bon-taira/heibon-data">bon-taira/heibon-data</a> です（CC BY 4.0、出典明記で利用可）。このサイトはその表示用です。</div></footer>
+</div></body></html>
