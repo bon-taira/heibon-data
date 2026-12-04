@@ -1,0 +1,30 @@
+
+:root{--ink:#22252a;--mut:#5c6470;--line:#d9dde3;--acc:#2f5d3a;--bg:#fff;--soft:#f4f6f4}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Hiragino Kaku Gothic ProN","Yu Gothic UI",sans-serif;color:var(--ink);background:var(--bg);line-height:1.7}
+.wrap{max-width:1060px;margin:0 auto;padding:0 16px 64px}
+header.site{border-bottom:1px solid var(--line);margin-bottom:24px}
+header.site .wrap{padding-top:18px;padding-bottom:12px}
+.site-name{font-size:20px;font-weight:700}
+.site-name a{color:var(--ink);text-decoration:none}
+.site-sub{color:var(--mut);font-size:13px}
+nav.crumbs{font-size:13px;color:var(--mut);margin:8px 0 16px}
+nav.crumbs a{color:var(--acc)}
+h1{font-size:24px;margin:8px 0 4px}
+h2{font-size:18px;margin:32px 0 8px;border-left:4px solid var(--acc);padding-left:8px}
+p.lede{color:var(--mut)}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border:1px solid var(--line);padding:4px 6px;text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+thead th{background:var(--soft)}
+.tblwrap{overflow-x:auto;margin:12px 0}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin:12px 0}
+.card{border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.card .nm{font-size:13px;font-weight:600}
+.card .big{font-size:17px;font-weight:700}
+.card .diff{font-size:12px;color:var(--mut)}
+.note{background:var(--soft);border-radius:8px;padding:10px 14px;font-size:13px;margin:16px 0}
+footer.site{border-top:1px solid var(--line);margin-top:40px;font-size:12px;color:var(--mut)}
+footer.site .wrap{padding-top:14px}
+a{color:var(--acc)}
+.small{font-size:12px;color:var(--mut)}
