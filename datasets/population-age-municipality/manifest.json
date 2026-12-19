@@ -1,0 +1,6 @@
+{
+  "dataset": "population-age-municipality",
+  "joined16_rows": 62998,
+  "joined16_sha256": "469b33f29bccf4aa0c29aecf23036e8e95f3370fcd07588094f36f93e157f640",
+  "note": "SHA-256 of the joined 16-column CSV reconstructed from the normalized tables must equal joined16_sha256 (scripts/verify_roundtrip.py)."
+}

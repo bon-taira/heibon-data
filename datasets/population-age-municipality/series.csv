@@ -1,0 +1,7 @@
+series_code,series_id,source,facility_type,indicator,operator,counting_basis,collection_basis
+S001,pop_age_0_4-japanese_only-2010_2012,juki-nenrei,population,pop_age_0_4,total,residence,resident_register
+S002,pop_age_0_4-total-2013,juki-nenrei,population,pop_age_0_4,total,residence,resident_register
+S003,pop_age_0_4-total-2014_2025,juki-nenrei,population,pop_age_0_4,total,residence,resident_register
+S004,pop_age_5_9-japanese_only-2010_2012,juki-nenrei,population,pop_age_5_9,total,residence,resident_register
+S005,pop_age_5_9-total-2013,juki-nenrei,population,pop_age_5_9,total,residence,resident_register
+S006,pop_age_5_9-total-2014_2025,juki-nenrei,population,pop_age_5_9,total,residence,resident_register
