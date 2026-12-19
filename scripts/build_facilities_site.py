@@ -190,25 +190,70 @@ def nice_axis(target):
         pow10 *= 10
 
 
-def line_chart(years, lines, breaks_before=(), w=300, h=110, unit="人", step=False,
-               legend=True, sparse=False, svg_class=""):
+def range_axis(lo_val, hi_val):
+    """Axis fitted to the data range (not from 0), with round ticks.
+
+    Facility counts change by only a few percent over the period
+    (e.g. Sapporo schools 196 -> 187); on a 0-based axis with a round
+    maximum (250) the line is a flat parallel line and the change is
+    invisible. So small facility charts use a range axis whose lower
+    and upper ticks are labelled on the chart. If the values reach
+    near 0 (small municipalities), 0 stays the lower bound because
+    reaching 0 is itself the information.
+    """
+    if lo_val <= 0 or lo_val < hi_val * 0.3:
+        mx, axis_step = nice_axis(max(hi_val * 1.05, 1))
+        return 0, mx, axis_step
+    span = max(hi_val - lo_val, 1)
+    pad = max(span * 0.3, hi_val * 0.02, 1)
+    # Round step giving roughly 2-5 intervals over span + padding.
+    target = span + 2 * pad
+    pow10 = 1
+    while True:
+        for s in (1, 2, 2.5, 5, 10):
+            axis_step = s * pow10
+            if 2 <= target / axis_step <= 5:
+                break
+        else:
+            pow10 *= 10
+            continue
+        break
+    import math
+    mn = math.floor((lo_val - pad) / axis_step) * axis_step
+    mx = math.ceil((hi_val + pad) / axis_step) * axis_step
+    if mn < 0:
+        mn = 0
+    if mx <= mn:
+        mx = mn + axis_step
+    return mn, mx, axis_step
+
+
+def line_chart(years, lines, breaks_before=(), w=300, h=110, unit="人",
+               legend=True, sparse=False, svg_class="", axis="zero"):
     """lines: [{label, color, values:{year:[value,status]}, dash}].
 
-    Axis from 0, independent per card. Line segments are cut at missing
-    values and before break years. Returns SVG string.
+    Points are joined diagonally (plain line chart) for every series,
+    including facility counts. Axis is independent per card: "zero"
+    starts at 0 (people counts, national totals); "range" fits the
+    data range (small facility charts, see range_axis). Line segments
+    are cut at missing values and before break years.
     """
     all_vals = [v[0] for ln in lines for v in ln["values"].values() if v[0] is not None]
     if not all_vals:
         return '<span class="small">公表値なし</span>'
-    mx, axis_step = nice_axis(max(max(all_vals) * 1.05, 1))
-    padL, padR, padT, padB = (22, 3, 6, 10) if sparse else (40, 6, 12, 18)
+    if axis == "range":
+        mn, mx, axis_step = range_axis(min(all_vals), max(all_vals))
+    else:
+        mn = 0
+        mx, axis_step = nice_axis(max(max(all_vals) * 1.05, 1))
+    padL, padR, padT, padB = (24, 3, 6, 10) if sparse else (40, 6, 12, 18)
     n = len(years)
 
     def X(i):
         return padL + i * (w - padL - padR) / (n - 1)
 
     def Y(v):
-        return padT + (mx - v) / mx * (h - padT - padB)
+        return padT + (mx - v) / (mx - mn) * (h - padT - padB)
 
     # Lightweight static SVG (2026-12-19 adjudication): integer
     # coordinates, one path for all gridlines, styling via CSS classes
@@ -217,7 +262,7 @@ def line_chart(years, lines, breaks_before=(), w=300, h=110, unit="人", step=Fa
     cls_attr = f' class="{svg_class}"' if svg_class else ""
     p = [f'<svg{cls_attr} width="100%" viewBox="0 0 {w} {h}" role="img">']
     ticks = []
-    v = 0
+    v = mn
     while v <= mx + 0.001:
         ticks.append(v)
         v += axis_step
@@ -250,19 +295,8 @@ def line_chart(years, lines, breaks_before=(), w=300, h=110, unit="人", step=Fa
         cls = "ln dash" if ln.get("dash") else "ln"
         for seg in segments:
             if len(seg) >= 2:
-                if step:
-                    # Staircase: hold each year's value until the next
-                    # year; unchanged years need no extra coordinate.
-                    coords = [f"{X(seg[0][0]):.0f},{Y(seg[0][2]):.1f}"]
-                    for j in range(1, len(seg)):
-                        i, _, val, _ = seg[j]
-                        if val != seg[j - 1][2]:
-                            coords.append(f"{X(i):.0f},{Y(seg[j-1][2]):.1f}")
-                            coords.append(f"{X(i):.0f},{Y(val):.1f}")
-                    coords.append(f"{X(seg[-1][0]):.0f},{Y(seg[-1][2]):.1f}")
-                    pts = " ".join(coords)
-                else:
-                    pts = " ".join(f"{X(i):.0f},{Y(val):.1f}" for i, _, val, _ in seg)
+                # Plain line chart: consecutive points joined diagonally.
+                pts = " ".join(f"{X(i):.0f},{Y(val):.1f}" for i, _, val, _ in seg)
                 p.append(f'<polyline class="{cls}" stroke="{ln["color"]}" points="{pts}"/>')
         circles = []
         for seg in segments:
@@ -490,14 +524,14 @@ def card_html(m):
          "values": d.get("yoho_fac", {})},
         {"label": "幼稚園", "color": "#E69F00",
          "values": d.get("yochien_fac", {})},
-    ], w=160, h=60, unit="園", step=True, sparse=True, svg_class="sm")
+    ], w=160, h=72, unit="園", sparse=True, svg_class="sm", axis="range")
     regional = diff_text(d.get("regional_fac", {}), reversed(FACILITY_YEARS),
                          unit="事業所")
     schools_chart = line_chart(SCHOOL_YEARS, [
         {"label": "小学校＋義務教育学校の数（休校・分校を含む）",
          "color": "#D55E00", "values": schools_total},
-    ], w=160, h=60, unit="校", step=True, legend=False, sparse=True,
-        svg_class="sm")
+    ], w=160, h=72, unit="校", legend=False, sparse=True,
+        svg_class="sm", axis="range")
     events = school_events(m)
     events_html = ""
     if events:
@@ -670,7 +704,7 @@ def main():
         body = f"""<nav class="crumbs"><a href="../../../index.html">トップ</a> ＞ <a href="../index.html">就学前・小学校</a> ＞ {esc(pname)}</nav>
 <h1>{esc(pname)}の就学前・小学校</h1>
 <p class="lede">市区町村ごとの施設数（就学前施設・小学校＋義務教育学校）の推移を先に、人数（保育利用者数・待機児童数・小学校在籍者数）を補助として後に並べたカードです。児童数は出生数に遅れてくる数字のため、このページでは施設の比較を主役にしています。政令指定都市は市全体で1件とし、区ごとの数は含みません。割り算による率は出さず、変化は実数の差で示します。順位付けはしません。</p>
-<div class="note">読み方: 施設数は所在地基準です（保育所＋保育所型は10月1日現在、幼保連携型・幼稚園・小学校は5月1日現在。就学前施設数は2024年まで）。保育利用者数は4月1日・居住地基準（0〜5歳クラス相当）で、住基の0〜4歳人口（1月1日）とは年齢幅が違います。小学校在籍者数は5月1日・所在地基準で、住基の5〜9歳人口とは年齢幅も計上基準も違います。どちらも割り算の分母には使えません。各カードの縦軸は0から始まり、その自治体の最大値に合わせています（カードごとに目盛が違います）。「―」は公表値がないこと（0とは別）、0は「0」と表示します。定義の境目では線を切り、境目をまたぐ増減は計算していません。</div>
+<div class="note">読み方: 施設数は所在地基準です（保育所＋保育所型は10月1日現在、幼保連携型・幼稚園・小学校は5月1日現在。就学前施設数は2024年まで）。保育利用者数は4月1日・居住地基準（0〜5歳クラス相当）で、住基の0〜4歳人口（1月1日）とは年齢幅が違います。小学校在籍者数は5月1日・所在地基準で、住基の5〜9歳人口とは年齢幅も計上基準も違います。どちらも割り算の分母には使えません。各カードの縦軸はその自治体の値の範囲に合わせています（カードごとに目盛が違います。施設数の小さいグラフは変化が見えるよう0から始めない場合があり、下限と上限を目盛に示しています。人数のグラフは0から始まります）。点にカーソルを合わせる（タッチする）と年と実数が出ます。「―」は公表値がないこと（0とは別）、0は「0」と表示します。定義の境目では線を切り、境目をまたぐ増減は計算していません。</div>
 <div class="cards">{cards}</div>
 <p class="small">出典: こども家庭庁「保育所等関連状況取りまとめ」、文部科学省「学校基本調査」、総務省「住民基本台帳に基づく人口、人口動態及び世帯数調査」。データ: <a href="https://github.com/bon-taira/heibon-data">bon-taira/heibon-data</a>（表示用JSON: <a href="../../../data/facilities/{code}.json">{code}.json</a>）</p>"""
         with open(os.path.join(pref_dir, code + ".html"), "w", encoding="utf-8") as f:
