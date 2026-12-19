@@ -200,7 +200,7 @@ def line_chart(years, lines, breaks_before=(), w=300, h=110, unit="人", step=Fa
     all_vals = [v[0] for ln in lines for v in ln["values"].values() if v[0] is not None]
     if not all_vals:
         return '<span class="small">公表値なし</span>'
-    mx, step = nice_axis(max(max(all_vals) * 1.05, 1))
+    mx, axis_step = nice_axis(max(max(all_vals) * 1.05, 1))
     padL, padR, padT, padB = (22, 3, 6, 10) if sparse else (40, 6, 12, 18)
     n = len(years)
 
@@ -220,8 +220,8 @@ def line_chart(years, lines, breaks_before=(), w=300, h=110, unit="人", step=Fa
     v = 0
     while v <= mx + 0.001:
         ticks.append(v)
-        v += step
-    grid = "".join(f"M{padL} {Y(t):.0f}H{w-padR}" for t in ticks)
+        v += axis_step
+    grid = "".join(f"M{padL} {Y(t):.1f}H{w-padR}" for t in ticks)
     p.append(f'<path class="gl" d="{grid}"/>')
     shown_ticks = [ticks[0], ticks[len(ticks) // 2], ticks[-1]] if sparse else ticks
     for t in shown_ticks:
@@ -230,7 +230,9 @@ def line_chart(years, lines, breaks_before=(), w=300, h=110, unit="人", step=Fa
         if yr in breaks_before:
             p.append(f'<path class="bk" d="M{X(i):.0f} {padT}V{h-padB}"/>')
         if (i in (0, n // 2, n - 1)) if sparse else (i % 3 == 0 or i == n - 1):
-            p.append(f'<text class="gy" x="{X(i):.0f}" y="{h-2 if sparse else h-4}">{yr}</text>')
+            anchor = "start" if i == 0 else ("end" if i == n - 1 else "middle")
+            p.append(f'<text class="gy" x="{X(i):.0f}" y="{h-2 if sparse else h-4}" '
+                     f'text-anchor="{anchor}">{yr}</text>')
     for ln in lines:
         seg = []
         segments = []
@@ -251,25 +253,25 @@ def line_chart(years, lines, breaks_before=(), w=300, h=110, unit="人", step=Fa
                 if step:
                     # Staircase: hold each year's value until the next
                     # year; unchanged years need no extra coordinate.
-                    coords = [f"{X(seg[0][0]):.0f},{Y(seg[0][2]):.0f}"]
+                    coords = [f"{X(seg[0][0]):.0f},{Y(seg[0][2]):.1f}"]
                     for j in range(1, len(seg)):
                         i, _, val, _ = seg[j]
                         if val != seg[j - 1][2]:
-                            coords.append(f"{X(i):.0f},{Y(seg[j-1][2]):.0f}")
-                            coords.append(f"{X(i):.0f},{Y(val):.0f}")
-                    coords.append(f"{X(seg[-1][0]):.0f},{Y(seg[-1][2]):.0f}")
+                            coords.append(f"{X(i):.0f},{Y(seg[j-1][2]):.1f}")
+                            coords.append(f"{X(i):.0f},{Y(val):.1f}")
+                    coords.append(f"{X(seg[-1][0]):.0f},{Y(seg[-1][2]):.1f}")
                     pts = " ".join(coords)
                 else:
-                    pts = " ".join(f"{X(i):.0f},{Y(val):.0f}" for i, _, val, _ in seg)
+                    pts = " ".join(f"{X(i):.0f},{Y(val):.1f}" for i, _, val, _ in seg)
                 p.append(f'<polyline class="{cls}" stroke="{ln["color"]}" points="{pts}"/>')
         circles = []
         for seg in segments:
             for i, yr, val, status in seg:
-                tip = f'{yr}年 {val:,}{unit}'
+                tip = (f'{ln["label"].split("（")[0]} ' if len(lines) > 1 else "") + f'{yr}年 {val:,}{unit}'
                 if status:
                     tip += f'（{STATUS_LABEL.get(status, status)}）'
-                circles.append(f'<circle cx="{X(i):.0f}" cy="{Y(val):.0f}">'
-                               f'<title>{esc(tip)}</title></circle>')
+                circles.append(f'<circle cx="{X(i):.0f}" cy="{Y(val):.1f}" '
+                               f'data-tip="{esc(tip)}"/>')
         if circles:
             p.append(f'<g class="pt" fill="{ln["color"]}">{"".join(circles)}</g>')
     p.append("</svg>")
@@ -384,11 +386,11 @@ def diff_bars(years, values, unit="校", breaks_before=(), w=680, h=120,
         x = padL + i * bw + 1.5
         if d is None:
             tip = f"{yr}年 定義変更のため算出しない"
-            p.append(f'<text x="{x+(bw-3)/2:.0f}" y="{mid+3:.0f}" font-size="10" fill="#b3541e" text-anchor="middle">—<title>{esc(tip)}</title></text>')
+            p.append(f'<text x="{x+(bw-3)/2:.0f}" y="{mid+3:.0f}" font-size="10" fill="#b3541e" text-anchor="middle" data-tip="{esc(tip)}">—</text>')
         else:
             y0, y1 = (Y(d), mid) if d >= 0 else (mid, Y(d))
             tip = f"{yr}年 前年差 {d:+,}{unit}"
-            p.append(f'<rect x="{x:.1f}" y="{y0:.1f}" width="{bw-3:.1f}" height="{max(1.5, y1-y0):.1f}" fill="{color}"><title>{esc(tip)}</title></rect>')
+            p.append(f'<rect x="{x:.1f}" y="{y0:.1f}" width="{bw-3:.1f}" height="{max(1.5, y1-y0):.1f}" fill="{color}" data-tip="{esc(tip)}"/>')
         p.append(f'<text x="{x+(bw-3)/2:.0f}" y="{h-4}" font-size="9" fill="#5c6470" text-anchor="middle">{yr}</text>')
     p.append(f'<line x1="{padL}" y1="{mid}" x2="{w-padR}" y2="{mid}" stroke="#595959" stroke-width="1.2"/>')
     p.append("</svg>")
@@ -488,13 +490,13 @@ def card_html(m):
          "values": d.get("yoho_fac", {})},
         {"label": "幼稚園", "color": "#E69F00",
          "values": d.get("yochien_fac", {})},
-    ], w=160, h=44, unit="園", step=True, sparse=True, svg_class="sm")
+    ], w=160, h=60, unit="園", step=True, sparse=True, svg_class="sm")
     regional = diff_text(d.get("regional_fac", {}), reversed(FACILITY_YEARS),
                          unit="事業所")
     schools_chart = line_chart(SCHOOL_YEARS, [
         {"label": "小学校＋義務教育学校の数（休校・分校を含む）",
          "color": "#D55E00", "values": schools_total},
-    ], w=160, h=44, unit="校", step=True, legend=False, sparse=True,
+    ], w=160, h=60, unit="校", step=True, legend=False, sparse=True,
         svg_class="sm")
     events = school_events(m)
     events_html = ""
@@ -546,7 +548,7 @@ function drawIndex(elId, cfg){
       const idx=v/base*100, yy=Y(Math.min(idx,maxV));
       pts+=`${X(i).toFixed(1)},${yy.toFixed(1)} `;
       if(points){ const tip=`${it.name} ${years[i]}年: ${v.toLocaleString()}${cfg.unit}（指数 ${idx.toFixed(1)}）`;
-        circles+=`<circle cx="${X(i)}" cy="${yy}" r="4" fill="${col}"><title>${tip}</title></circle>`;
+        circles+=`<circle cx="${X(i)}" cy="${yy}" r="4" fill="${col}" stroke="transparent" stroke-width="10" data-tip="${tip}"/>`;
         if(idx>maxV) circles+=`<text x="${X(i)}" y="${yy-5}" font-size="11" fill="${col}" text-anchor="middle">▲</text>`; }
     });
     return `<polyline fill="none" stroke="${col}" stroke-width="${width}" points="${pts}"/>`+circles;
@@ -593,8 +595,9 @@ EXTRA_CSS = """
 .bk{stroke:#b3541e;stroke-dasharray:3 3;fill:none}
 .ln{fill:none;stroke-width:1.8}
 .ln.dash{stroke-dasharray:4 3}
-.pt circle{r:2.6px}
-.sm .gt{font-size:5px}.sm .gy{font-size:4.5px}.sm .ln{stroke-width:1}.sm .pt circle{r:1.4px}
+.pt circle{r:2.6px;stroke:transparent;stroke-width:9px;cursor:pointer}
+.pt circle:hover{r:4px}
+.sm .gt{font-size:6px}.sm .gy{font-size:5.5px}.sm .ln{stroke-width:1.2}.sm .pt circle{r:1.6px;stroke-width:7px}.sm .pt circle:hover{r:2.6px}
 .fac-card .fac-sec{font-size:12px;font-weight:700;color:var(--acc);margin:10px 0 2px}
 .numrow{display:flex;flex-wrap:wrap;gap:4px 8px;font-size:12px;margin:4px 0}
 .numcell{white-space:nowrap}
@@ -619,6 +622,10 @@ def page(title, body, depth, extra_js=""):
 function showTip(e,text){{const t=document.getElementById('charttip');if(!t)return;
 t.textContent=text;t.style.display='block';t.style.left=(e.clientX+12)+'px';t.style.top=(e.clientY+12)+'px';}}
 function hideTip(){{const t=document.getElementById('charttip');if(t)t.style.display='none';}}
+document.addEventListener('pointermove',e=>{{const el=e.target.closest&&e.target.closest('[data-tip]');
+if(el)showTip(e,el.getAttribute('data-tip'));else hideTip();}});
+document.addEventListener('pointerdown',e=>{{const el=e.target.closest&&e.target.closest('[data-tip]');
+if(el)showTip(e,el.getAttribute('data-tip'));}});
 {extra_js}</script></body></html>"""
 
 
