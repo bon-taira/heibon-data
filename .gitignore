@@ -1,0 +1,4 @@
+# Distribution assets are GitHub Release assets, not committed.
+# Regenerate with scripts/build_distribution.py (needs pyarrow).
+distribution/
+__pycache__/

@@ -1,0 +1,5 @@
+series_code,series_id,source,facility_type,indicator,operator,counting_basis,collection_basis
+S001,pop_age_0_5-census_imputed_anbun-2015,kokusei-fusho-hokan,population,pop_age_0_5,total,residence,census_imputed_anbun
+S002,pop_age_0_5-census_imputed_canceis-2020_2025,kokusei-fusho-hokan,population,pop_age_0_5,total,residence,census_imputed_canceis
+S003,pop_age_6_11-census_imputed_anbun-2015,kokusei-fusho-hokan,population,pop_age_6_11,total,residence,census_imputed_anbun
+S004,pop_age_6_11-census_imputed_canceis-2020_2025,kokusei-fusho-hokan,population,pop_age_6_11,total,residence,census_imputed_canceis

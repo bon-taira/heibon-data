@@ -1,0 +1,6 @@
+{
+  "dataset": "census-child-population-municipality",
+  "joined16_rows": 11770,
+  "joined16_sha256": "70735c7086c6efa5bab1a19585c69fae1ed5fc0e9765fc360c0903e5ec7e0e84",
+  "note": "SHA-256 of the joined 16-column CSV reconstructed from the normalized tables must equal joined16_sha256 (scripts/verify_roundtrip.py)."
+}
