@@ -2,12 +2,14 @@
 """Build facility pages into site/ and per-prefecture JSON into
 site/data/facilities/.
 
-Design (2026-12-19 adjudication):
-- Main axis is people: preschool = childcare users (residence basis,
-  4月1日, sum of the four torimatome groups), elementary = enrollment
-  (location basis, 5月1日). School counts (elementary + compulsory-
-  education, incl. suspended/branch) are a small step chart plus
-  event text; waiting children are shown as a row of numbers.
+Design (2026-12-19 adjudication, revised same day):
+- Main axis is facilities (ハコモノ): school counts (elementary +
+  compulsory-education, incl. suspended/branch) and preschool
+  facility counts (nursery+hoikusho-gata / yoho-renkei / kindergarten
+  incl. yochien-gata; regional childcare separate). People (childcare
+  users, enrollment, waiting children) are auxiliary, because child
+  counts largely lag births. Top page: national totals + prefecture
+  index comparison (facilities only) + distribution tables.
 - No division/rates, no rankings; change is shown as a difference in
   persons, only within the same definition segment.
 - Breaks come from reference/breaks.csv (data, not hard-coded prose):
@@ -43,6 +45,14 @@ WAITING_SERIES = {
 }
 PRESCHOOL_YEARS = list(range(2015, 2027))   # 2015..2026年度 (2021欠測)
 SCHOOL_YEARS = list(range(2010, 2026))      # 2010..2025年
+FACILITY_YEARS = list(range(2015, 2025))    # 就学前施設数 2015..2024年
+FACILITY_KEYS = {
+    "nursery_hoikusho_hoikusho_gata-facility_count-total": "nursery_fac",
+    "kodomoen_yoho_renkei-facility_count-total": "yoho_fac",
+    "kindergarten-facility_count-total": "yochien_fac",
+    "regional_childcare-facility_count-total-small_only_2015_2017": "regional_fac",
+    "regional_childcare-facility_count-total-total_2018_2024": "regional_fac",
+}
 
 STATUS_LABEL = {
     "": "", "dash": "原表「－」", "not_available": "欠測（公表値なし）",
@@ -72,6 +82,7 @@ def collect():
     munis = {}
     pref_totals = defaultdict(dict)  # (pref_name, key) -> {year: value}
     user_parts = defaultdict(dict)   # (area_code, year) -> {series_id: (value,status)}
+    facility_rows = []  # applied later, only to known municipalities
     pref_user_parts = defaultdict(dict)
 
     def ensure(row):
@@ -107,6 +118,11 @@ def collect():
                 pref_user_parts[(row["pref_name"], year)][sid] = value
         elif sid == "childcare_all-applicants-total":
             put(row, "applicants")
+        elif sid in FACILITY_KEYS and year >= 2015:
+            # Kindergarten counts exist from 2010, but the facility
+            # chart starts in 2015. Deferred: rows for defunct
+            # municipalities (e.g. 富谷町 in 2015) must not add cards.
+            facility_rows.append(row)
         elif sid in WAITING_SERIES:
             if row["area_type"] in MUNI_TYPES:
                 ensure(row)["data"]["waiting"][year] = [value, row["status"],
@@ -144,6 +160,13 @@ def collect():
             put(row, "pop_0_4")
         elif row["series_id"].startswith("pop_age_5_9-"):
             put(row, "pop_5_9")
+
+    names = {c: m["name"] for c, m in munis.items()}
+    for row in facility_rows:
+        if row["area_type"] == "prefecture" or row["area_code"] in munis:
+            put(row, FACILITY_KEYS[row["series_id"]])
+    for c, name in names.items():  # facility sources use plainer names
+        munis[c]["name"] = name
 
     for m in munis.values():
         m["data"] = {k: dict(sorted(v.items())) for k, v in m["data"].items()}
@@ -299,6 +322,98 @@ def school_events(m):
     return events
 
 
+def sum_series(data, keys, years, zero_na=False):
+    """Sum component series year by year; missing if any component is
+    missing (not_applicable counts as 0 only when zero_na)."""
+    out = {}
+    for yr in years:
+        total, status, ok = 0, "", True
+        for k in keys:
+            v, st = data.get(k, {}).get(yr, [None, "not_available"])[:2]
+            if v is None:
+                if zero_na and st == "not_applicable":
+                    continue
+                ok = False
+                break
+            total += v
+            if st == "derived":
+                status = "derived"
+        out[yr] = [total, status] if ok else [None, "not_available"]
+    return out
+
+
+def schools_total_of(data):
+    return sum_series(data, ["schools_elem", "schools_comp"], SCHOOL_YEARS,
+                      zero_na=True)
+
+
+def preschool3_of(data):
+    return sum_series(data, ["nursery_fac", "yoho_fac", "yochien_fac"],
+                      FACILITY_YEARS)
+
+
+def diff_bars(years, values, unit="校", breaks_before=(), w=680, h=120,
+              color="#0072B2"):
+    """Year-difference bars; break years get an empty slot labelled
+    定義変更のため算出しない (never a zero bar)."""
+    slots = []
+    for i, yr in enumerate(years):
+        if i == 0:
+            continue
+        cur = values.get(yr, [None])[0]
+        prev = values.get(years[i - 1], [None])[0]
+        if yr in breaks_before or cur is None or prev is None:
+            slots.append((yr, None))
+        else:
+            slots.append((yr, cur - prev))
+    diffs = [d for _, d in slots if d is not None]
+    if not diffs:
+        return ""
+    mx, _ = nice_axis(max(max(abs(d) for d in diffs), 1))
+    padL, padR, padT, padB = 56, 12, 8, 20
+    mid = padT + (h - padT - padB) / 2
+    bw = (w - padL - padR) / len(slots)
+
+    def Y(d):
+        return mid - d / mx * (h - padT - padB) / 2
+
+    p = [f'<svg width="100%" viewBox="0 0 {w} {h}" role="img">']
+    p.append(f'<text x="{padL-6}" y="{Y(mx)+4:.0f}" font-size="10" fill="#5c6470" text-anchor="end">+{round(mx):,}</text>')
+    p.append(f'<text x="{padL-6}" y="{Y(-mx)+4:.0f}" font-size="10" fill="#5c6470" text-anchor="end">-{round(mx):,}</text>')
+    for i, (yr, d) in enumerate(slots):
+        x = padL + i * bw + 1.5
+        if d is None:
+            tip = f"{yr}年 定義変更のため算出しない"
+            p.append(f'<text x="{x+(bw-3)/2:.0f}" y="{mid+3:.0f}" font-size="10" fill="#b3541e" text-anchor="middle">—<title>{esc(tip)}</title></text>')
+        else:
+            y0, y1 = (Y(d), mid) if d >= 0 else (mid, Y(d))
+            tip = f"{yr}年 前年差 {d:+,}{unit}"
+            p.append(f'<rect x="{x:.1f}" y="{y0:.1f}" width="{bw-3:.1f}" height="{max(1.5, y1-y0):.1f}" fill="{color}"><title>{esc(tip)}</title></rect>')
+        p.append(f'<text x="{x+(bw-3)/2:.0f}" y="{h-4}" font-size="9" fill="#5c6470" text-anchor="middle">{yr}</text>')
+    p.append(f'<line x1="{padL}" y1="{mid}" x2="{w-padR}" y2="{mid}" stroke="#595959" stroke-width="1.2"/>')
+    p.append("</svg>")
+    return "".join(p)
+
+
+def dist_table(bins, columns):
+    """bins: [(lo,hi,label)]; columns: [(heading, [values])]. Counts of
+    municipalities per bin; missing values are counted separately."""
+    head = "".join(f"<th>{esc(h)}</th>" for h, _ in columns)
+    rows = []
+    for lo, hi, label in bins:
+        cells = []
+        for _, vals in columns:
+            cells.append(f"<td>{sum(1 for v in vals if v is not None and lo <= v <= hi):,}</td>")
+        rows.append(f"<tr><td>{esc(label)}</td>{''.join(cells)}</tr>")
+    miss = "".join(f"<td>{sum(1 for v in vals if v is None):,}</td>"
+                   for _, vals in columns)
+    rows.append(f"<tr><td>公表値なし</td>{miss}</tr>")
+    total = "".join(f"<td>{len(vals):,}</td>" for _, vals in columns)
+    rows.append(f"<tr><td>計（自治体数）</td>{total}</tr>")
+    return (f'<div class="tblwrap"><table><thead><tr><th>階級</th>{head}</tr>'
+            f"</thead><tbody>{''.join(rows)}</tbody></table></div>")
+
+
 def waiting_html(m):
     vals = m["data"].get("waiting", {})
     cells = []
@@ -362,15 +477,20 @@ def card_html(m):
     # (including suspended/branch schools), same series as the
     # school_events text below. Compulsory-education schools did not
     # exist before 2016 (not_applicable), so they add 0 in those years.
-    schools_total = {}
-    for yr in SCHOOL_YEARS:
-        ev, es = d.get("schools_elem", {}).get(yr, [None, "not_available"])[:2]
-        cv, cs = d.get("schools_comp", {}).get(yr, [None, "not_available"])[:2]
-        if ev is None and cv is None:
-            schools_total[yr] = [None, es if es == "not_applicable" else "not_available"]
-        else:
-            status = "derived" if "derived" in (es, cs) else ""
-            schools_total[yr] = [(ev or 0) + (cv or 0), status]
+    schools_total = schools_total_of(d)
+    # Preschool facilities (location basis): three main types. Nursery
+    # is Oct 1, yoho-renkei/kindergarten May 1 (5-month offset, noted
+    # on the page). Regional childcare is separate (break in 2018).
+    preschool_fac_chart = line_chart(FACILITY_YEARS, [
+        {"label": "保育所＋保育所型", "color": "#0072B2",
+         "values": d.get("nursery_fac", {})},
+        {"label": "幼保連携型", "color": "#009E73",
+         "values": d.get("yoho_fac", {})},
+        {"label": "幼稚園", "color": "#E69F00",
+         "values": d.get("yochien_fac", {})},
+    ], w=160, h=44, unit="園", step=True, sparse=True, svg_class="sm")
+    regional = diff_text(d.get("regional_fac", {}), reversed(FACILITY_YEARS),
+                         unit="事業所")
     schools_chart = line_chart(SCHOOL_YEARS, [
         {"label": "小学校＋義務教育学校の数（休校・分校を含む）",
          "color": "#D55E00", "values": schools_total},
@@ -384,20 +504,84 @@ def card_html(m):
     applicants = diff_text(d.get("applicants", {}), reversed(PRESCHOOL_YEARS))
     return f"""<div class="card fac-card">
 <div class="nm">{esc(m['name'])} <span class="small">{esc(m['area_code'])}</span></div>
-<div class="fac-sec">就学前（保育利用者数）</div>
+<div class="fac-sec">就学前施設数の推移（所在地基準、2015〜2024年）</div>
+{preschool_fac_chart}
+<div class="diff">保育所＋保育所型は10月1日、幼保連携型・幼稚園（幼稚園型含む）は5月1日現在。地域型保育（別枠）: {esc(regional)}。地方裁量型は含みません。</div>
+<div class="fac-sec">学校数の推移（小学校＋義務教育学校、休校・分校を含む、所在地基準）</div>
+{schools_chart}
+{events_html}
+<div class="fac-sec">補助：就学前（保育利用者数）</div>
 {preschool_chart}
 <div class="big">{esc(diff_text(users, reversed(PRESCHOOL_YEARS)))}</div>
 <div class="diff">申込者数 {esc(applicants)}。利用者数は0〜5歳クラス相当、0〜4歳人口とは年齢幅が違います（割り算はしていません）。</div>
-<div class="fac-sec">待機児童数（4月1日・居住地）</div>
+<div class="fac-sec">補助：待機児童数（4月1日・居住地）</div>
 {waiting_html(m)}
-<div class="fac-sec">小学校（在籍者数）</div>
+<div class="fac-sec">補助：小学校（在籍者数）</div>
 {school_chart}
 <div class="big">{esc(diff_text(enroll, reversed(SCHOOL_YEARS)))}</div>
-<div class="fac-sec">学校数の推移（小学校＋義務教育学校、休校・分校を含む）</div>
-{schools_chart}
-{events_html}
-<div class="diff">在籍者数は学校の所在地で数えます（組合立・越境通学を含む）。5〜9歳人口とは年齢幅も計上基準も違います。縦の破線は住基人口の定義・基準日の境目（2013・2014年）です。</div>
+<div class="diff">在籍者数は学校の所在地で数えます（組合立・越境通学を含む）。2016年以降に小学校から義務教育学校へ移った児童は、小学校在籍者数から抜けます（義務教育学校在籍者数は学校全体の人数です）。5〜9歳人口とは年齢幅も計上基準も違います。縦の破線は住基人口の定義・基準日の境目（2013・2014年）です。</div>
 </div>"""
+
+
+INDEX_JS = """
+const PALETTE=["#0072B2","#D55E00","#009E73","#E69F00","#CC79A7","#56B4E9"];
+function drawIndex(elId, cfg){
+  const el=document.getElementById(elId); if(!el) return;
+  const W=680,H=230,padL=44,padR=12,padT=10,padB=24;
+  const years=cfg.years, maxV=cfg.max;
+  const X=i=>padL+i*(W-padL-padR)/(years.length-1);
+  const Y=v=>padT+(maxV-v)/maxV*(H-padT-padB);
+  const checked=[...document.querySelectorAll('#'+elId+'-picker input:checked')].map(c=>c.value);
+  let s=`<svg width="100%" viewBox="0 0 ${W} ${H}" role="img">`;
+  for(let v=0;v<=maxV;v+=cfg.tick){const y=Y(v);
+    s+=`<line x1="${padL}" y1="${y}" x2="${W-padR}" y2="${y}" stroke="#e3e7ec"/>`;
+    s+=`<text x="${padL-6}" y="${y+4}" font-size="11" fill="#5c6470" text-anchor="end">${v}</text>`;}
+  const y100=Y(100);
+  s+=`<line x1="${padL}" y1="${y100}" x2="${W-padR}" y2="${y100}" stroke="#595959" stroke-width="1.4"/>`;
+  years.forEach((yr,i)=>{s+=`<text x="${X(i)}" y="${H-6}" font-size="10" fill="#5c6470" text-anchor="middle">${yr}</text>`;});
+  function line(it,col,width,points){
+    const base=it.values[0]; if(!base) return "";
+    let pts="",circles="";
+    it.values.forEach((v,i)=>{ if(v==null) return;
+      const idx=v/base*100, yy=Y(Math.min(idx,maxV));
+      pts+=`${X(i).toFixed(1)},${yy.toFixed(1)} `;
+      if(points){ const tip=`${it.name} ${years[i]}年: ${v.toLocaleString()}${cfg.unit}（指数 ${idx.toFixed(1)}）`;
+        circles+=`<circle cx="${X(i)}" cy="${yy}" r="4" fill="${col}"><title>${tip}</title></circle>`;
+        if(idx>maxV) circles+=`<text x="${X(i)}" y="${yy-5}" font-size="11" fill="${col}" text-anchor="middle">▲</text>`; }
+    });
+    return `<polyline fill="none" stroke="${col}" stroke-width="${width}" points="${pts}"/>`+circles;
+  }
+  cfg.series.forEach(it=>{ if(it.code!=="national"&&!checked.includes(it.code)) s+=line(it,"#c9ced6",1,false); });
+  cfg.series.forEach(it=>{ if(it.code==="national") s+=line(it,"#595959",2.2,true); });
+  checked.forEach((code,i)=>{ const it=cfg.series.find(x=>x.code===code);
+    if(it) s+=line(it,PALETTE[i%PALETTE.length],2.2,true); });
+  s+="</svg>"; el.innerHTML=s;
+  const lg=document.getElementById(elId+"-legend");
+  if(lg){ let items=[`<span><span class="sw" style="background:#595959"></span>全国合計</span>`];
+    checked.forEach((code,i)=>{ const it=cfg.series.find(x=>x.code===code);
+      if(it) items.push(`<span><span class="sw" style="background:${PALETTE[i%PALETTE.length]}"></span>${it.name}</span>`); });
+    lg.innerHTML=items.join(""); }
+}
+"""
+
+
+def index_block(el_id, years, pref_series, national, max_v, tick, unit):
+    """pref_series: [(code, name, {year: value})] in code order."""
+    series = [{"code": "national", "name": "全国合計",
+               "values": [national.get(y) for y in years]}]
+    for code, name, vals in pref_series:
+        series.append({"code": code, "name": name,
+                       "values": [vals.get(y) for y in years]})
+    cfg = {"years": years, "max": max_v, "tick": tick, "unit": unit,
+           "series": series}
+    picker = "".join(
+        f'<label><input type="checkbox" value="{code}" '
+        f'onchange="drawIndex(\'{el_id}\',window.{el_id}_cfg)"> {esc(name)}</label>'
+        for code, name, _ in pref_series)
+    return (f'<div id="{el_id}"></div><div class="legend" id="{el_id}-legend"></div>'
+            f'<div class="picker" id="{el_id}-picker">{picker}</div>'
+            f'<script>window.{el_id}_cfg={json.dumps(cfg, ensure_ascii=False)};'
+            f'drawIndex("{el_id}",window.{el_id}_cfg);</script>')
 
 
 EXTRA_CSS = """
@@ -419,7 +603,7 @@ EXTRA_CSS = """
 """
 
 
-def page(title, body, depth):
+def page(title, body, depth, extra_js=""):
     rel = "../" * depth
     return f"""<!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
@@ -435,7 +619,7 @@ def page(title, body, depth):
 function showTip(e,text){{const t=document.getElementById('charttip');if(!t)return;
 t.textContent=text;t.style.display='block';t.style.left=(e.clientX+12)+'px';t.style.top=(e.clientY+12)+'px';}}
 function hideTip(){{const t=document.getElementById('charttip');if(t)t.style.display='none';}}
-</script></body></html>"""
+{extra_js}</script></body></html>"""
 
 
 def main():
@@ -478,34 +662,177 @@ def main():
         cards = "".join(card_html(m) for m in lst)
         body = f"""<nav class="crumbs"><a href="../../../index.html">トップ</a> ＞ <a href="../index.html">就学前・小学校</a> ＞ {esc(pname)}</nav>
 <h1>{esc(pname)}の就学前・小学校</h1>
-<p class="lede">市区町村ごとの保育利用者数・待機児童数・小学校在籍者数・学校数（小学校＋義務教育学校、休校・分校を含む）の推移を、実数のまま並べたカードです。政令指定都市は市全体で1件とし、区ごとの数は含みません。割り算による率は出さず、変化は人数の差で示します。順位付けはしません。</p>
-<div class="note">読み方: 保育利用者数は4月1日・居住地基準（0〜5歳クラス相当）、住基の0〜4歳人口は1月1日で年齢幅が違います。小学校在籍者数は5月1日・学校の所在地基準で、住基の5〜9歳人口とは年齢幅も計上基準も違います。どちらも割り算の分母には使えません。各カードの縦軸は0から始まり、その自治体の最大値に合わせています（カードごとに目盛が違います）。「―」は公表値がないこと（0とは別）、0は「0」と表示します。定義の境目では線を切り、境目をまたぐ増減は計算していません。</div>
+<p class="lede">市区町村ごとの施設数（就学前施設・小学校＋義務教育学校）の推移を先に、人数（保育利用者数・待機児童数・小学校在籍者数）を補助として後に並べたカードです。児童数は出生数に遅れてくる数字のため、このページでは施設の比較を主役にしています。政令指定都市は市全体で1件とし、区ごとの数は含みません。割り算による率は出さず、変化は実数の差で示します。順位付けはしません。</p>
+<div class="note">読み方: 施設数は所在地基準です（保育所＋保育所型は10月1日現在、幼保連携型・幼稚園・小学校は5月1日現在。就学前施設数は2024年まで）。保育利用者数は4月1日・居住地基準（0〜5歳クラス相当）で、住基の0〜4歳人口（1月1日）とは年齢幅が違います。小学校在籍者数は5月1日・所在地基準で、住基の5〜9歳人口とは年齢幅も計上基準も違います。どちらも割り算の分母には使えません。各カードの縦軸は0から始まり、その自治体の最大値に合わせています（カードごとに目盛が違います）。「―」は公表値がないこと（0とは別）、0は「0」と表示します。定義の境目では線を切り、境目をまたぐ増減は計算していません。</div>
 <div class="cards">{cards}</div>
 <p class="small">出典: こども家庭庁「保育所等関連状況取りまとめ」、文部科学省「学校基本調査」、総務省「住民基本台帳に基づく人口、人口動態及び世帯数調査」。データ: <a href="https://github.com/bon-taira/heibon-data">bon-taira/heibon-data</a>（表示用JSON: <a href="../../../data/facilities/{code}.json">{code}.json</a>）</p>"""
         with open(os.path.join(pref_dir, code + ".html"), "w", encoding="utf-8") as f:
             f.write(page(f"{pname}の就学前・小学校", body, depth=3))
         users = pref_totals.get((pname, "users"), {})
-        enroll = pref_totals.get((pname, "enrollment_elem"), {})
         waiting = pref_totals.get((pname, "waiting"), {})
+        pdata = {k: {y: [v, ""] for y, v in pref_totals.get((pname, k), {}).items()}
+                 for k in ("schools_elem", "schools_comp", "nursery_fac",
+                           "yoho_fac", "yochien_fac")}
+        for y in range(2010, 2016):
+            pdata["schools_comp"].setdefault(y, [None, "not_applicable"])
+        schools_latest = schools_total_of(pdata)[2025][0]
+        preschool3_latest = preschool3_of(pdata)[2024][0]
         latest_users = users.get(max(users)) if users else None
-        latest_enroll = enroll.get(max(enroll)) if enroll else None
         latest_waiting = waiting.get(max(waiting)) if waiting else None
+
+        def fmt(v):
+            return f"{v:,}" if v is not None else "―"
         pref_rows.append(
             f"<tr><td><a href='pref/{code}.html'>{esc(pname)}</a></td>"
-            f"<td>{latest_users:,}</td><td>{latest_enroll:,}</td><td>{latest_waiting:,}</td></tr>"
-            if None not in (latest_users, latest_enroll, latest_waiting) else
-            f"<tr><td><a href='pref/{code}.html'>{esc(pname)}</a></td><td>―</td><td>―</td><td>―</td></tr>")
+            f"<td>{fmt(schools_latest)}</td><td>{fmt(preschool3_latest)}</td>"
+            f"<td>{fmt(latest_users)}</td><td>{fmt(latest_waiting)}</td></tr>")
 
     break_items = "".join(
         f"<li>{esc(b['year'])}年: {esc(b['description'])}（{esc(b['display_rule'])}）</li>"
         for b in breaks)
+
+    # ---- national / prefecture facility series for the top page ----
+    def pref_data(pname):
+        pd = {k: {y: [v, ""] for y, v in pref_totals.get((pname, k), {}).items()}
+              for k in ("schools_elem", "schools_comp", "nursery_fac",
+                        "yoho_fac", "yochien_fac", "regional_fac",
+                        "users", "waiting")}
+        for y in range(2010, 2016):  # compulsory-education schools: n/a
+            pd["schools_comp"].setdefault(y, [None, "not_applicable"])
+        return pd
+
+    def plain(series):
+        return {y: v[0] for y, v in series.items()}
+
+    nat_schools, nat_preschool3 = {}, {}
+    pref_schools, pref_preschool3 = [], []
+    nat_parts = {k: {} for k in ("nursery_fac", "yoho_fac", "yochien_fac",
+                                 "regional_fac", "users", "waiting")}
+    for code, pname in prefs:
+        pd = pref_data(pname)
+        ps, pp = plain(schools_total_of(pd)), plain(preschool3_of(pd))
+        pref_schools.append((code, pname, ps))
+        pref_preschool3.append((code, pname, pp))
+        for y, v in ps.items():
+            if v is not None:
+                nat_schools[y] = nat_schools.get(y, 0) + v
+        for y, v in pp.items():
+            if v is not None:
+                nat_preschool3[y] = nat_preschool3.get(y, 0) + v
+        for k in nat_parts:
+            for y, v in pref_totals.get((pname, k), {}).items():
+                nat_parts[k][y] = nat_parts[k].get(y, 0) + v
+
+    def nat_chart(years, series_list, unit, breaks_before=()):
+        lines = [{"label": label, "color": color,
+                  "values": {y: [vals.get(y), ""] for y in years}}
+                 for label, color, vals in series_list]
+        return line_chart(years, lines, breaks_before=set(breaks_before),
+                          w=680, h=210, unit=unit)
+
+    schools_nat_chart = nat_chart(SCHOOL_YEARS, [
+        ("小学校＋義務教育学校（休校・分校を含む）", "#D55E00", nat_schools)], "校")
+    schools_nat_bars = diff_bars(SCHOOL_YEARS,
+                                 {y: [nat_schools.get(y)] for y in SCHOOL_YEARS},
+                                 unit="校", color="#D55E00")
+    preschool_nat_chart = nat_chart(FACILITY_YEARS, [
+        ("主要3類型合計", "#595959", nat_preschool3),
+        ("保育所＋保育所型認定こども園（10月1日）", "#0072B2", nat_parts["nursery_fac"]),
+        ("幼保連携型認定こども園（5月1日）", "#009E73", nat_parts["yoho_fac"]),
+        ("幼稚園・幼稚園型含む（5月1日）", "#E69F00", nat_parts["yochien_fac"]),
+    ], "園")
+    preschool_nat_bars = diff_bars(FACILITY_YEARS,
+                                   {y: [nat_preschool3.get(y)] for y in FACILITY_YEARS},
+                                   unit="園", color="#595959")
+    regional_nat_chart = nat_chart(FACILITY_YEARS, [
+        ("地域型保育事業所数（別枠）", "#CC79A7", nat_parts["regional_fac"])],
+        "事業所", breaks_before={2018})
+    users_nat_chart = nat_chart(PRESCHOOL_YEARS, [
+        ("保育利用者数（4月1日・居住地）", "#0072B2", nat_parts["users"])], "人")
+    waiting_years = list(range(2018, 2027))
+    waiting_nat_chart = nat_chart(waiting_years, [
+        ("待機児童数（4月1日・居住地、新要領）", "#CC79A7",
+         nat_parts["waiting"])], "人")
+
+    # Index axis: schools measured 66.0-98.8 in 2025 (max 100.3 over the
+    # period), so the births-page cap of 120 (ticks of 20) never clamps.
+    # Preschool 3-type total measured 78.5-144.1 in 2024 with 3
+    # prefectures above 120; cap is widened to 150 (ticks of 25) so
+    # those prefectures are shown in full instead of clamped with ▲.
+    schools_index = index_block("idxschools", SCHOOL_YEARS, pref_schools,
+                                nat_schools, 120, 20, "校")
+    preschool_index = index_block("idxpreschool", FACILITY_YEARS,
+                                  pref_preschool3, nat_preschool3, 150, 25, "園")
+
+    # ---- distribution tables (municipality counts per size class) ----
+    def muni_values(fn, year):
+        return [fn(m["data"]).get(year, [None])[0] for m in munis.values()]
+
+    schools_dist = dist_table(
+        [(0, 0, "0校"), (1, 1, "1校"), (2, 2, "2校"), (3, 4, "3〜4校"),
+         (5, 9, "5〜9校"), (10, 19, "10〜19校"), (20, 10**9, "20校以上")],
+        [("2010年", muni_values(schools_total_of, 2010)),
+         ("2025年", muni_values(schools_total_of, 2025))])
+    enroll_dist = dist_table(
+        [(0, 0, "0人"), (1, 49, "1〜49人"), (50, 99, "50〜99人"),
+         (100, 499, "100〜499人"), (500, 999, "500〜999人"),
+         (1000, 4999, "1,000〜4,999人"), (5000, 10**9, "5,000人以上")],
+        [("2010年", [m["data"].get("enrollment_elem", {}).get(2010, [None])[0]
+                    for m in munis.values()]),
+         ("2025年", [m["data"].get("enrollment_elem", {}).get(2025, [None])[0]
+                    for m in munis.values()])])
+    waiting_dist = dist_table(
+        [(0, 0, "0人"), (1, 9, "1〜9人"), (10, 49, "10〜49人"),
+         (50, 99, "50〜99人"), (100, 10**9, "100人以上")],
+        [(f"{y}年度", [m["data"].get("waiting", {}).get(y, [None])[0]
+                       for m in munis.values()])
+         for y in (2018, 2022, 2026)])
+
     body = f"""<nav class="crumbs"><a href="../../index.html">トップ</a> ＞ 就学前・小学校</nav>
-<h1>市区町村別の就学前・小学校（保育利用者数・待機児童数・在籍者数）</h1>
-<p class="lede">主役は人数です。就学前は保育利用者数（居住地基準、2015〜2026年度、2021年度は欠測）、小学校は在籍者数（所在地基準、2010〜2025年）を市区町村ごとに実数のまま置いています。学校数（小学校＋義務教育学校、休校・分校を含む）は推移の階段グラフと変化の文字で、待機児童数は数字の並びとして示します。</p>
-<div class="note">割り算による率（利用率など）は出しません。保育利用者数（0〜5歳クラス相当・4月1日）と住基0〜4歳人口（1月1日）は年齢幅と基準日が違い、小学校在籍者数（所在地）と住基5〜9歳人口（居住地）は計上基準も違います。人口は規模感を見るための実数の並置です。順位付けはしません。</div>
+<h1>市区町村別の就学前・小学校（施設数）</h1>
+<p class="lede">主役は施設数（ハコモノ）です。就学前施設と小学校＋義務教育学校の数を、全国合計・都道府県比較・市区町村の分布で実数のまま置いています。児童数は出生数に遅れてくる数字のため、人数（保育利用者数・待機児童数）は補助として小さく置き、在籍者数の全国・都道府県の推移は<a href="../births/index.html">出生数ページ</a>に譲ります。</p>
+<div class="note">割り算による率（利用率など）は出しません。施設数は所在地基準、保育利用者数・待機児童数は居住地基準です。順位付けはしません。定義の境目では線を切り、境目をまたぐ増減は計算しません（前年差バーでは「—」と示します）。</div>
+<h2>全国の施設数（47都道府県の合計、実数）</h2>
+<h3>小学校＋義務教育学校数（5月1日・所在地基準、休校・分校を含む）</h3>
+{schools_nat_chart}
+<p class="small">前年差（校）</p>
+{schools_nat_bars}
+<p class="small">義務教育学校は2016年創設です。小学校と義務教育学校を合算しているため、移行分は合計の中で相殺されます。</p>
+<h3>就学前施設数・主要3類型（所在地基準、2015〜2024年）</h3>
+{preschool_nat_chart}
+<p class="small">主要3類型合計の前年差（園）</p>
+{preschool_nat_bars}
+<p class="small">主要3類型は保育所＋保育所型認定こども園、幼保連携型認定こども園、幼稚園（幼稚園型認定こども園を含む）の合計です。地方裁量型認定こども園と地域型保育は含まれていません。保育所＋保育所型は10月1日現在、幼保連携型・幼稚園は5月1日現在で、合計の中で基準日が5か月ずれます（その間に類型が移った園は二重計上または欠落しえます）。保育所＋保育所型の2025年分がまだないため、合計は2024年までです。類型単独の増減には、園が残ったまま認定こども園へ移る分が含まれます。</p>
+<h3>地域型保育事業所数（別枠、所在地基準）</h3>
+{regional_nat_chart}
+<p class="small">2015〜2017年は小規模保育のみ、2018年以降は地域型保育全体です。対象範囲が広がった境目（2018年）で線を切っています。居宅訪問型など、施設を持たない形態も含まれます。</p>
+<h2>都道府県同士の変化を比べる（指数）</h2>
+<p class="small">47都道府県すべてを薄い灰色で描き、選んだ都道府県だけ色を付けます（全国合計は濃い灰色）。都道府県の並びは団体コード順で、順位は出しません。点にカーソルを合わせると実数と指数が出ます。</p>
+<h3>小学校＋義務教育学校数（2010年を100とした指数、所在地基準）</h3>
+{schools_index}
+<p class="small">縦軸は上限120・20刻みで固定しています（実測では2025年の指数は66.0〜98.8で、上限に届く県はありません）。</p>
+<h3>就学前施設数・主要3類型合計（2015年を100とした指数、所在地基準）</h3>
+{preschool_index}
+<p class="small">縦軸は上限150・25刻みで固定しています。2024年の指数は78.5〜144.1で、120を超える県が3県あるため、出生数ページの上限120ではなく150まで広げ、頭打ちにせずそのまま描いています。合計の範囲と基準日のずれは上の注記のとおりです。</p>
+<h2>市区町村の分布</h2>
+<h3>学校数（小学校＋義務教育学校）の階級別自治体数</h3>
+{schools_dist}
+<p class="small">0校は「市区町村内に学校が所在しない」ことで、子どもがいない意味ではありません（組合立の学校が隣の自治体にある場合などがあります）。政令指定都市は市全体で1件です。単位は各年の市区町村です。</p>
+<h3>小学校在籍者数の規模階級別自治体数（補助）</h3>
+{enroll_dist}
+<p class="small">小学校の在籍者数（所在地基準）です。2016年以降に義務教育学校へ移った児童は含まれません。</p>
+<h3>待機児童数の階級別自治体数（補助、新要領の2018年度以降）</h3>
+{waiting_dist}
+<p class="small">待機児童0人は、需要が満たされた意味ではありません。</p>
+<h2>補助：人数の全国合計</h2>
+<h3>保育利用者数（4月1日・居住地基準、2015〜2026年度、2021年度は欠測）</h3>
+{users_nat_chart}
+<h3>待機児童数（4月1日・居住地基準、新要領の2018年度以降）</h3>
+{waiting_nat_chart}
+<p class="small">在籍者数の全国・都道府県の推移は、出生数に遅れてくる数字のため<a href="../births/index.html">出生数ページ</a>を見てください。市区町村ごとの在籍者数は各都道府県ページのカードに補助として残しています。</p>
 <h2>都道府県から見る</h2>
-<p class="small">最新の保育利用者数（2026年度）・小学校在籍者数（2025年）・待機児童数（2026年度、新要領）の実数です。都道府県の並びは団体コード順です。</p>
-<div class="tblwrap"><table><thead><tr><th>都道府県</th><th>保育利用者数（人）</th><th>小学校在籍者数（人）</th><th>待機児童数（人）</th></tr></thead><tbody>{''.join(pref_rows)}</tbody></table></div>
+<p class="small">学校数（2025年）・就学前主要3類型合計（2024年）・保育利用者数（2026年度）・待機児童数（2026年度、新要領）の実数です。都道府県の並びは団体コード順です。</p>
+<div class="tblwrap"><table><thead><tr><th>都道府県</th><th>学校数（校）</th><th>就学前主要3類型（園）</th><th>保育利用者数（人）</th><th>待機児童数（人）</th></tr></thead><tbody>{''.join(pref_rows)}</tbody></table></div>
 <h2>定義の境目（段差）</h2>
 <p class="small">次の境目では線を切り、境目をまたぐ増減は計算しません（段差表 reference/breaks.csv をデータとして持ち、表示はそこから作っています）。</p>
 <ul>{break_items}</ul>
@@ -513,7 +840,8 @@ def main():
 <p>正本は正規化した縦持ちCSV（事実表＋系列辞書・地域辞書・注記辞書）で、結合すると16列の縦持ちCSVに完全一致します。配布用に結合済み16列の都道府県別CSV（zip）と全国Parquetを用意します。施設種別・設置者別・学級数・定員などの内訳は、正本データに収録しています（このページのカードには主系列だけを出しています）。企業主導型保育・認可外保育施設、特別支援学校の小学部は含まれていません。</p>
 <p>出典: こども家庭庁「保育所等関連状況取りまとめ」、文部科学省「学校基本調査」、厚生労働省「社会福祉施設等調査」、総務省「住民基本台帳に基づく人口、人口動態及び世帯数調査」を基に平凡生活が加工して作成。ライセンス: 加工部分は CC BY 4.0 です。</p>"""
     with open(os.path.join(SITE, "datasets", "facilities", "index.html"), "w", encoding="utf-8") as f:
-        f.write(page("市区町村別の就学前・小学校", body, depth=2))
+        f.write(page("市区町村別の就学前・小学校（施設数）", body, depth=2,
+                     extra_js=INDEX_JS))
     total_files = sum(len(files) for _, _, files in os.walk(SITE))
     print(f"built facilities site: {len(prefs)} prefecture pages, "
           f"{sum(len(v) for v in by_pref.values())} municipality cards, site files={total_files}")
