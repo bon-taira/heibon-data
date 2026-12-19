@@ -5,8 +5,9 @@ site/data/facilities/.
 Design (2026-12-19 adjudication):
 - Main axis is people: preschool = childcare users (residence basis,
   4月1日, sum of the four torimatome groups), elementary = enrollment
-  (location basis, 5月1日). Facility counts are event markers, waiting
-  children are shown as a row of numbers.
+  (location basis, 5月1日). School counts (elementary + compulsory-
+  education, incl. suspended/branch) are a small step chart plus
+  event text; waiting children are shown as a row of numbers.
 - No division/rates, no rankings; change is shown as a difference in
   persons, only within the same definition segment.
 - Breaks come from reference/breaks.csv (data, not hard-coded prose):
@@ -166,7 +167,8 @@ def nice_axis(target):
         pow10 *= 10
 
 
-def line_chart(years, lines, breaks_before=(), w=300, h=110, unit="人"):
+def line_chart(years, lines, breaks_before=(), w=300, h=110, unit="人", step=False,
+               legend=True, sparse=False, svg_class=""):
     """lines: [{label, color, values:{year:[value,status]}, dash}].
 
     Axis from 0, independent per card. Line segments are cut at missing
@@ -176,7 +178,7 @@ def line_chart(years, lines, breaks_before=(), w=300, h=110, unit="人"):
     if not all_vals:
         return '<span class="small">公表値なし</span>'
     mx, step = nice_axis(max(max(all_vals) * 1.05, 1))
-    padL, padR, padT, padB = 40, 6, 12, 18
+    padL, padR, padT, padB = (22, 3, 6, 10) if sparse else (40, 6, 12, 18)
     n = len(years)
 
     def X(i):
@@ -189,7 +191,8 @@ def line_chart(years, lines, breaks_before=(), w=300, h=110, unit="人"):
     # coordinates, one path for all gridlines, styling via CSS classes
     # (see EXTRA_CSS), points grouped per line with a short <title>
     # (native tooltip; the series label is in the legend below).
-    p = [f'<svg width="100%" viewBox="0 0 {w} {h}" role="img">']
+    cls_attr = f' class="{svg_class}"' if svg_class else ""
+    p = [f'<svg{cls_attr} width="100%" viewBox="0 0 {w} {h}" role="img">']
     ticks = []
     v = 0
     while v <= mx + 0.001:
@@ -197,13 +200,14 @@ def line_chart(years, lines, breaks_before=(), w=300, h=110, unit="人"):
         v += step
     grid = "".join(f"M{padL} {Y(t):.0f}H{w-padR}" for t in ticks)
     p.append(f'<path class="gl" d="{grid}"/>')
-    for t in ticks:
-        p.append(f'<text class="gt" x="{padL-4}" y="{Y(t)+3:.0f}">{round(t):,}</text>')
+    shown_ticks = [ticks[0], ticks[len(ticks) // 2], ticks[-1]] if sparse else ticks
+    for t in shown_ticks:
+        p.append(f'<text class="gt" x="{padL-2 if sparse else padL-4}" y="{Y(t)+(2 if sparse else 3):.0f}">{round(t):,}</text>')
     for i, yr in enumerate(years):
         if yr in breaks_before:
             p.append(f'<path class="bk" d="M{X(i):.0f} {padT}V{h-padB}"/>')
-        if i % 3 == 0 or i == n - 1:
-            p.append(f'<text class="gy" x="{X(i):.0f}" y="{h-4}">{yr}</text>')
+        if (i in (0, n // 2, n - 1)) if sparse else (i % 3 == 0 or i == n - 1):
+            p.append(f'<text class="gy" x="{X(i):.0f}" y="{h-2 if sparse else h-4}">{yr}</text>')
     for ln in lines:
         seg = []
         segments = []
@@ -221,7 +225,19 @@ def line_chart(years, lines, breaks_before=(), w=300, h=110, unit="人"):
         cls = "ln dash" if ln.get("dash") else "ln"
         for seg in segments:
             if len(seg) >= 2:
-                pts = " ".join(f"{X(i):.0f},{Y(val):.0f}" for i, _, val, _ in seg)
+                if step:
+                    # Staircase: hold each year's value until the next
+                    # year; unchanged years need no extra coordinate.
+                    coords = [f"{X(seg[0][0]):.0f},{Y(seg[0][2]):.0f}"]
+                    for j in range(1, len(seg)):
+                        i, _, val, _ = seg[j]
+                        if val != seg[j - 1][2]:
+                            coords.append(f"{X(i):.0f},{Y(seg[j-1][2]):.0f}")
+                            coords.append(f"{X(i):.0f},{Y(val):.0f}")
+                    coords.append(f"{X(seg[-1][0]):.0f},{Y(seg[-1][2]):.0f}")
+                    pts = " ".join(coords)
+                else:
+                    pts = " ".join(f"{X(i):.0f},{Y(val):.0f}" for i, _, val, _ in seg)
                 p.append(f'<polyline class="{cls}" stroke="{ln["color"]}" points="{pts}"/>')
         circles = []
         for seg in segments:
@@ -234,10 +250,12 @@ def line_chart(years, lines, breaks_before=(), w=300, h=110, unit="人"):
         if circles:
             p.append(f'<g class="pt" fill="{ln["color"]}">{"".join(circles)}</g>')
     p.append("</svg>")
-    legend = "　".join(
+    if not legend:
+        return "".join(p)
+    legend_html = "　".join(
         f'<span><span class="sw" style="background:{ln["color"]}"></span>{esc(ln["label"])}</span>'
         for ln in lines)
-    return "".join(p) + f'<div class="legend">{legend}</div>'
+    return "".join(p) + f'<div class="legend">{legend_html}</div>'
 
 
 def numbers_row(years, values, unit="人"):
@@ -340,6 +358,24 @@ def card_html(m):
             {"label": "義務教育学校在籍者数", "color": "#E69F00", "values": enroll_comp},
             {"label": "5〜9歳人口（住基）", "color": "#999999", "values": pop59, "dash": True},
         ], breaks_before={2013, 2014})
+    # School-count trend: elementary + compulsory-education schools
+    # (including suspended/branch schools), same series as the
+    # school_events text below. Compulsory-education schools did not
+    # exist before 2016 (not_applicable), so they add 0 in those years.
+    schools_total = {}
+    for yr in SCHOOL_YEARS:
+        ev, es = d.get("schools_elem", {}).get(yr, [None, "not_available"])[:2]
+        cv, cs = d.get("schools_comp", {}).get(yr, [None, "not_available"])[:2]
+        if ev is None and cv is None:
+            schools_total[yr] = [None, es if es == "not_applicable" else "not_available"]
+        else:
+            status = "derived" if "derived" in (es, cs) else ""
+            schools_total[yr] = [(ev or 0) + (cv or 0), status]
+    schools_chart = line_chart(SCHOOL_YEARS, [
+        {"label": "小学校＋義務教育学校の数（休校・分校を含む）",
+         "color": "#D55E00", "values": schools_total},
+    ], w=160, h=44, unit="校", step=True, legend=False, sparse=True,
+        svg_class="sm")
     events = school_events(m)
     events_html = ""
     if events:
@@ -357,6 +393,8 @@ def card_html(m):
 <div class="fac-sec">小学校（在籍者数）</div>
 {school_chart}
 <div class="big">{esc(diff_text(enroll, reversed(SCHOOL_YEARS)))}</div>
+<div class="fac-sec">学校数の推移（小学校＋義務教育学校、休校・分校を含む）</div>
+{schools_chart}
 {events_html}
 <div class="diff">在籍者数は学校の所在地で数えます（組合立・越境通学を含む）。5〜9歳人口とは年齢幅も計上基準も違います。縦の破線は住基人口の定義・基準日の境目（2013・2014年）です。</div>
 </div>"""
@@ -372,6 +410,7 @@ EXTRA_CSS = """
 .ln{fill:none;stroke-width:1.8}
 .ln.dash{stroke-dasharray:4 3}
 .pt circle{r:2.6px}
+.sm .gt{font-size:5px}.sm .gy{font-size:4.5px}.sm .ln{stroke-width:1}.sm .pt circle{r:1.4px}
 .fac-card .fac-sec{font-size:12px;font-weight:700;color:var(--acc);margin:10px 0 2px}
 .numrow{display:flex;flex-wrap:wrap;gap:4px 8px;font-size:12px;margin:4px 0}
 .numcell{white-space:nowrap}
@@ -439,7 +478,7 @@ def main():
         cards = "".join(card_html(m) for m in lst)
         body = f"""<nav class="crumbs"><a href="../../../index.html">トップ</a> ＞ <a href="../index.html">就学前・小学校</a> ＞ {esc(pname)}</nav>
 <h1>{esc(pname)}の就学前・小学校</h1>
-<p class="lede">市区町村ごとの保育利用者数・待機児童数・小学校在籍者数を、実数のまま並べたカードです。政令指定都市は市全体で1件とし、区ごとの数は含みません。割り算による率は出さず、変化は人数の差で示します。順位付けはしません。</p>
+<p class="lede">市区町村ごとの保育利用者数・待機児童数・小学校在籍者数・学校数（小学校＋義務教育学校、休校・分校を含む）の推移を、実数のまま並べたカードです。政令指定都市は市全体で1件とし、区ごとの数は含みません。割り算による率は出さず、変化は人数の差で示します。順位付けはしません。</p>
 <div class="note">読み方: 保育利用者数は4月1日・居住地基準（0〜5歳クラス相当）、住基の0〜4歳人口は1月1日で年齢幅が違います。小学校在籍者数は5月1日・学校の所在地基準で、住基の5〜9歳人口とは年齢幅も計上基準も違います。どちらも割り算の分母には使えません。各カードの縦軸は0から始まり、その自治体の最大値に合わせています（カードごとに目盛が違います）。「―」は公表値がないこと（0とは別）、0は「0」と表示します。定義の境目では線を切り、境目をまたぐ増減は計算していません。</div>
 <div class="cards">{cards}</div>
 <p class="small">出典: こども家庭庁「保育所等関連状況取りまとめ」、文部科学省「学校基本調査」、総務省「住民基本台帳に基づく人口、人口動態及び世帯数調査」。データ: <a href="https://github.com/bon-taira/heibon-data">bon-taira/heibon-data</a>（表示用JSON: <a href="../../../data/facilities/{code}.json">{code}.json</a>）</p>"""
@@ -462,7 +501,7 @@ def main():
         for b in breaks)
     body = f"""<nav class="crumbs"><a href="../../index.html">トップ</a> ＞ 就学前・小学校</nav>
 <h1>市区町村別の就学前・小学校（保育利用者数・待機児童数・在籍者数）</h1>
-<p class="lede">主役は人数です。就学前は保育利用者数（居住地基準、2015〜2026年度、2021年度は欠測）、小学校は在籍者数（所在地基準、2010〜2025年）を市区町村ごとに実数のまま置いています。施設数は出来事の印（学校数の変化）として、待機児童数は数字の並びとして示します。</p>
+<p class="lede">主役は人数です。就学前は保育利用者数（居住地基準、2015〜2026年度、2021年度は欠測）、小学校は在籍者数（所在地基準、2010〜2025年）を市区町村ごとに実数のまま置いています。学校数（小学校＋義務教育学校、休校・分校を含む）は推移の階段グラフと変化の文字で、待機児童数は数字の並びとして示します。</p>
 <div class="note">割り算による率（利用率など）は出しません。保育利用者数（0〜5歳クラス相当・4月1日）と住基0〜4歳人口（1月1日）は年齢幅と基準日が違い、小学校在籍者数（所在地）と住基5〜9歳人口（居住地）は計上基準も違います。人口は規模感を見るための実数の並置です。順位付けはしません。</div>
 <h2>都道府県から見る</h2>
 <p class="small">最新の保育利用者数（2026年度）・小学校在籍者数（2025年）・待機児童数（2026年度、新要領）の実数です。都道府県の並びは団体コード順です。</p>
