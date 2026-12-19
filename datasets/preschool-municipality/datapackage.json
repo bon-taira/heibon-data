@@ -1,0 +1,212 @@
+{
+  "name": "preschool-municipality",
+  "title": "市区町村別 就学前施設（幼稚園・認定こども園・保育所等・地域型保育、利用者数・待機児童数・定員）",
+  "version": "0.1.0",
+  "licenses": [
+    {
+      "name": "CC-BY-4.0"
+    }
+  ],
+  "resources": [
+    {
+      "name": "data",
+      "path": "data.csv",
+      "schema": {
+        "fields": [
+          {
+            "name": "area_code",
+            "type": "string",
+            "description": "全国地方公共団体コード5桁（先頭の0を残す、文字列）"
+          },
+          {
+            "name": "year",
+            "type": "integer",
+            "description": "基準日の暦年"
+          },
+          {
+            "name": "series_code",
+            "type": "string",
+            "description": "系列符号（series.csvと結合）"
+          },
+          {
+            "name": "value",
+            "type": "integer",
+            "description": "値。公表値がない場合は空欄"
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "空欄=公表値どおり / dash=原表「－」を0で格納 / not_available=公表値なし・欠測 / not_applicable=制度上なし / derived=区合算等の派生"
+          },
+          {
+            "name": "note_code",
+            "type": "string",
+            "description": "注記符号（notes.csvと結合。空欄=注記なし）"
+          }
+        ],
+        "primaryKey": [
+          "area_code",
+          "year",
+          "series_code"
+        ]
+      }
+    },
+    {
+      "name": "series",
+      "path": "series.csv",
+      "schema": {
+        "fields": [
+          {
+            "name": "series_code",
+            "type": "string",
+            "description": "系列符号（事実表との結合キー）"
+          },
+          {
+            "name": "series_id",
+            "type": "string",
+            "description": "系列ID。増減計算は同じseries_idの行の間でのみ行う"
+          },
+          {
+            "name": "source",
+            "type": "string",
+            "description": "出典ID"
+          },
+          {
+            "name": "facility_type",
+            "type": "string",
+            "description": "施設種別ID"
+          },
+          {
+            "name": "indicator",
+            "type": "string",
+            "description": "指標ID"
+          },
+          {
+            "name": "operator",
+            "type": "string",
+            "description": "設置者区分"
+          },
+          {
+            "name": "counting_basis",
+            "type": "string",
+            "description": "計上基準（residence=居住地/location=所在地）"
+          },
+          {
+            "name": "collection_basis",
+            "type": "string",
+            "description": "収集区分"
+          }
+        ],
+        "primaryKey": [
+          "series_code"
+        ]
+      }
+    },
+    {
+      "name": "area_dictionary",
+      "path": "area_dictionary.csv",
+      "schema": {
+        "fields": [
+          {
+            "name": "area_code",
+            "type": "string",
+            "description": "全国地方公共団体コード5桁"
+          },
+          {
+            "name": "year",
+            "type": "integer",
+            "description": "基準日の暦年"
+          },
+          {
+            "name": "source",
+            "type": "string",
+            "description": "出典ID"
+          },
+          {
+            "name": "area_name",
+            "type": "string",
+            "description": "その年・その出典での自治体名称（原典表記）"
+          },
+          {
+            "name": "pref_name",
+            "type": "string",
+            "description": "都道府県名"
+          },
+          {
+            "name": "area_type",
+            "type": "string",
+            "description": "自治体区分"
+          }
+        ],
+        "primaryKey": [
+          "area_code",
+          "year",
+          "source"
+        ]
+      }
+    },
+    {
+      "name": "reference_dates",
+      "path": "reference_dates.csv",
+      "schema": {
+        "fields": [
+          {
+            "name": "series_code",
+            "type": "string",
+            "description": "系列符号"
+          },
+          {
+            "name": "year",
+            "type": "integer",
+            "description": "基準日の暦年"
+          },
+          {
+            "name": "reference_date",
+            "type": "string",
+            "description": "基準日（YYYY-MM-DD）"
+          }
+        ],
+        "primaryKey": [
+          "series_code",
+          "year"
+        ]
+      }
+    },
+    {
+      "name": "notes",
+      "path": "notes.csv",
+      "schema": {
+        "fields": [
+          {
+            "name": "note_code",
+            "type": "string",
+            "description": "注記符号"
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "注記本文"
+          }
+        ],
+        "primaryKey": [
+          "note_code"
+        ]
+      }
+    }
+  ],
+  "sources": [
+    {
+      "title": "文部科学省「学校基本調査」市町村別集計（e-Stat）",
+      "path": "https://www.e-stat.go.jp/"
+    },
+    {
+      "title": "厚生労働省「社会福祉施設等調査」基本票閲覧表",
+      "path": "https://www.mhlw.go.jp/"
+    },
+    {
+      "title": "こども家庭庁「保育所等関連状況取りまとめ」",
+      "path": "https://www.cfa.go.jp/policies/hoiku/torimatome/"
+    }
+  ],
+  "description": "正本は正規化した縦持ち（事実表 data.csv＋辞書 series.csv / area_dictionary.csv / reference_dates.csv / notes.csv）。結合すると16列の縦持ちCSVに完全一致する（manifest.json のSHA-256、scripts/verify_roundtrip.py で検証）。結合済み16列版は配布用（都道府県別CSV・Parquet）として別に用意する。"
+}
