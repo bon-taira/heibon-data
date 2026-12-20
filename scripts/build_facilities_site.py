@@ -57,7 +57,32 @@ FACILITY_KEYS = {
 STATUS_LABEL = {
     "": "", "dash": "原表「－」", "not_available": "欠測（公表値なし）",
     "not_applicable": "制度上なし", "derived": "区合算",
+    "recombined": "現行市域に組み替え合算（当サイトの算出値）",
+    "renamed": "旧自治体名での公表値（区域不変）",
 }
+
+
+def load_area_changes():
+    """Municipality code changes from reference/area_changes.csv.
+
+    Rows with a new_code are recombined for display: 市制施行・政令市
+    移行 (boundary unchanged) simply connect the series; 編入合併 sum
+    the pre-merger values into the current boundary. Rows without a
+    new_code (浜松市の区再編) cannot be recombined by summation and
+    are only noted. The canonical CSVs keep values as published under
+    the municipality of their time; recombination is display-only.
+    """
+    path = os.path.join(ROOT, "reference", "area_changes.csv")
+    with open(path, encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+AREA_CHANGES = load_area_changes()
+REMAP = {c["old_code"]: c for c in AREA_CHANGES if c["new_code"]}
+CHANGES_BY_NEW = defaultdict(list)
+for _c in AREA_CHANGES:
+    if _c["new_code"]:
+        CHANGES_BY_NEW[_c["new_code"]].append(_c)
 
 
 def esc(s):
@@ -81,39 +106,111 @@ def collect():
     """
     munis = {}
     pref_totals = defaultdict(dict)  # (pref_name, key) -> {year: value}
-    user_parts = defaultdict(dict)   # (area_code, year) -> {series_id: (value,status)}
+    user_parts = defaultdict(dict)   # (area_code, year) -> {series_id: [(value,status)]}
     facility_rows = []  # applied later, only to known municipalities
     pref_user_parts = defaultdict(dict)
+    # Pre-merger breakdown of elementary school counts, for card notes:
+    # new_code -> {(component_code, component_name): {year: value}}
+    breakdown = defaultdict(lambda: defaultdict(dict))
+
+    def remap(row):
+        """Rewrite an old municipality code to the current code.
+
+        Attribution rule: a value belongs to the municipality whose
+        boundary was in force on the statistic's reference date
+        (schools/kindergarten May 1, childcare users Apr 1, nursery
+        facilities Oct 1, resident-register population Jan 1 / Mar 31).
+        The source tables already follow this, so pre-merger rows
+        under old codes and the receiver's own rows share a reference
+        date and are summed; from the first reference date on/after
+        the merger the receiver's published value already covers the
+        current boundary and no old-code row exists. 市制施行 rows
+        never overlap the new code in the same series/year (verified
+        2026-12-20), so connecting them cannot double-count.
+        """
+        change = REMAP.get(row["area_code"])
+        if change is None:
+            row["_remapped"] = ""
+            return row
+        row["_old_code"] = row["area_code"]
+        row["_old_name"] = row["area_name"]
+        row["area_code"] = change["new_code"]
+        row["area_name"] = change["new_name"]
+        row["_remapped"] = ("recombined" if change["change_type"] == "編入合併"
+                            else "renamed")
+        if row["area_type"] not in MUNI_TYPES:
+            # Old municipalities carry no area_type in some datasets;
+            # the current municipality's type governs the card.
+            row["area_type"] = ("designated_city"
+                                if change["change_type"] == "政令指定都市移行"
+                                else "city")
+        return row
 
     def ensure(row):
         m = munis.get(row["area_code"])
         if m is None:
+            name = row["area_name"]
+            if row["area_code"] in CHANGES_BY_NEW:
+                name = CHANGES_BY_NEW[row["area_code"]][0]["new_name"]
             m = munis[row["area_code"]] = {
-                "area_code": row["area_code"], "name": row["area_name"],
+                "area_code": row["area_code"], "name": name,
                 "pref_name": row["pref_name"], "area_type": row["area_type"],
                 "data": defaultdict(dict),
             }
-        # Prefer the latest name seen.
-        if row["area_name"]:
+        # Prefer the latest name seen, except for recombined
+        # municipalities, whose card keeps the current name.
+        if row["area_name"] and row["area_code"] not in CHANGES_BY_NEW:
             m["name"] = row["area_name"]
         return m
+
+    def combine(old_entry, value, status):
+        """Add a contribution to an existing [value, status] entry.
+
+        Used when pre-merger components are summed into the current
+        boundary. A missing component makes the sum missing (never
+        treated as 0), except not_applicable, which adds nothing.
+        """
+        if old_entry is None:
+            return [value, status]
+        ov, os_ = old_entry[:2]
+        if ov is None and value is None:
+            # e.g. compulsory-education schools before 2016 in both
+            # components: still not_applicable, not missing.
+            if "not_applicable" in (os_, status):
+                return [None, "not_applicable"]
+            return [None, "not_available"]
+        if ov is None and os_ == "not_applicable":
+            return [value, status]
+        if value is None and status == "not_applicable":
+            return [ov, os_]
+        if ov is None or value is None:
+            return [None, "not_available"]
+        merged = "recombined"
+        return [ov + value, merged]
 
     def put(row, key):
         year = int(row["year"])
         value = int(row["value"]) if row["value"] != "" else None
+        status = (row["status"] if row["status"] == "not_applicable"
+                  else row.get("_remapped") or row["status"])
         if row["area_type"] in MUNI_TYPES:
-            ensure(row)["data"][key][year] = [value, row["status"]]
+            data = ensure(row)["data"][key]
+            data[year] = combine(data.get(year), value, status)
         elif row["area_type"] == "prefecture" and value is not None:
             pref_totals[(row["pref_name"], key)][year] = value
 
     for row in iter_joined_rows("preschool-municipality"):
+        row = remap(row)
         sid = row["series_id"]
         year = int(row["year"])
         value = int(row["value"]) if row["value"] != "" else None
         if sid in USER_SERIES:
             if row["area_type"] in MUNI_TYPES:
                 ensure(row)
-                user_parts[(row["area_code"], year)][sid] = (value, row["status"])
+                status = (row["status"] if row["status"] == "not_applicable"
+                  else row.get("_remapped") or row["status"])
+                user_parts[(row["area_code"], year)].setdefault(sid, []).append(
+                    (value, status))
             elif row["area_type"] == "prefecture":
                 pref_user_parts[(row["pref_name"], year)][sid] = value
         elif sid == "childcare_all-applicants-total":
@@ -125,17 +222,33 @@ def collect():
             facility_rows.append(row)
         elif sid in WAITING_SERIES:
             if row["area_type"] in MUNI_TYPES:
-                ensure(row)["data"]["waiting"][year] = [value, row["status"],
-                                                       WAITING_SERIES[sid]]
+                data = ensure(row)["data"]["waiting"]
+                status = (row["status"] if row["status"] == "not_applicable"
+                  else row.get("_remapped") or row["status"])
+                merged = combine(data.get(year), value, status)
+                data[year] = [merged[0], merged[1], WAITING_SERIES[sid]]
             elif row["area_type"] == "prefecture" and value is not None:
                 pref_totals[(row["pref_name"], "waiting")][year] = value
 
     # Users = sum of the four groups within the same source/basis.
     # If any group is missing, the total is missing (not estimated).
+    # Pre-merger components under old codes are summed first.
     for (code, year), parts in user_parts.items():
-        vals = [parts.get(sid, (None, "not_available")) for sid in USER_SERIES]
+        vals = []
+        for sid in USER_SERIES:
+            contribs = parts.get(sid)
+            if not contribs:
+                vals.append((None, "not_available"))
+                continue
+            entry = None
+            for v, st in contribs:
+                entry = combine(entry, v, st)
+            vals.append((entry[0], entry[1]))
         if all(v is not None for v, _ in vals):
-            status = "derived" if any(st == "derived" for _, st in vals) else ""
+            sts = {st for _, st in vals}
+            status = ("recombined" if "recombined" in sts else
+                      "renamed" if "renamed" in sts else
+                      "derived" if "derived" in sts else "")
             munis[code]["data"]["users"][year] = [sum(v for v, _ in vals), status]
         else:
             munis[code]["data"]["users"][year] = [None, "not_available"]
@@ -151,11 +264,29 @@ def collect():
         "compulsory_education_school-facility_count-total": "schools_comp",
     }
     for row in iter_joined_rows("schools-municipality"):
+        orig_code, orig_name = row["area_code"], row["area_name"]
+        row = remap(row)
+        if (row["series_id"] == "elementary_school-facility_count-total"
+                and row["area_code"] in CHANGES_BY_NEW
+                and any(c["change_type"] == "編入合併"
+                        for c in CHANGES_BY_NEW[row["area_code"]])):
+            # Component breakdown for the card note (pre-merger years
+            # only; the receiver's own rows are one component).
+            comp_name = orig_name
+            for c in CHANGES_BY_NEW[row["area_code"]]:
+                if c["old_code"] == orig_code:
+                    comp_name = c["old_name"]
+            if orig_code == row["area_code"]:
+                comp_name = row["area_name"]
+            if row["value"] != "":
+                breakdown[row["area_code"]][(orig_code, comp_name)][
+                    int(row["year"])] = int(row["value"])
         key = school_keys.get(row["series_id"])
         if key:
             put(row, key)
 
     for row in iter_joined_rows("population-age-municipality"):
+        row = remap(row)
         if row["series_id"].startswith("pop_age_0_4-"):
             put(row, "pop_0_4")
         elif row["series_id"].startswith("pop_age_5_9-"):
@@ -170,6 +301,9 @@ def collect():
 
     for m in munis.values():
         m["data"] = {k: dict(sorted(v.items())) for k, v in m["data"].items()}
+        m["changes"] = CHANGES_BY_NEW.get(m["area_code"], [])
+        m["breakdown"] = {k: dict(sorted(v.items()))
+                          for k, v in breakdown.get(m["area_code"], {}).items()}
     return munis, pref_totals
 
 
@@ -229,8 +363,12 @@ def range_axis(lo_val, hi_val):
 
 
 def line_chart(years, lines, breaks_before=(), w=300, h=110, unit="人",
-               legend=True, sparse=False, svg_class="", axis="zero"):
-    """lines: [{label, color, values:{year:[value,status]}, dash}].
+               legend=True, sparse=False, svg_class="", axis="zero",
+               markers=()):
+    """lines: [{label, color, values:{year:[value,status]}, dash,
+    dash_before}]. markers: [(fractional_year, tooltip)] drawn as a
+    dotted vertical line (merger date); a line's dash_before year
+    makes the recombined pre-merger segment dashed.
 
     Points are joined diagonally (plain line chart) for every series,
     including facility counts. Axis is independent per card: "zero"
@@ -278,6 +416,12 @@ def line_chart(years, lines, breaks_before=(), w=300, h=110, unit="人",
             anchor = "start" if i == 0 else ("end" if i == n - 1 else "middle")
             p.append(f'<text class="gy" x="{X(i):.0f}" y="{h-2 if sparse else h-4}" '
                      f'text-anchor="{anchor}">{yr}</text>')
+    for frac_year, tip in markers:
+        # years are consecutive in every chart that uses markers.
+        mx_pos = X(frac_year - years[0])
+        if padL <= mx_pos <= w - padR:
+            p.append(f'<path class="mg" d="M{mx_pos:.1f} {padT}V{h-padB}" '
+                     f'data-tip="{esc(tip)}"/>')
     for ln in lines:
         seg = []
         segments = []
@@ -293,11 +437,23 @@ def line_chart(years, lines, breaks_before=(), w=300, h=110, unit="人",
         if seg:
             segments.append(seg)
         cls = "ln dash" if ln.get("dash") else "ln"
+        dash_before = ln.get("dash_before")
         for seg in segments:
-            if len(seg) >= 2:
-                # Plain line chart: consecutive points joined diagonally.
-                pts = " ".join(f"{X(i):.0f},{Y(val):.1f}" for i, _, val, _ in seg)
-                p.append(f'<polyline class="{cls}" stroke="{ln["color"]}" points="{pts}"/>')
+            # Split at the merger boundary point so the recombined
+            # (pre-merger) part is dashed and the rest solid; the
+            # boundary point belongs to both parts.
+            parts = [(seg, cls)]
+            if dash_before and not ln.get("dash"):
+                pre = [pt for pt in seg if pt[1] <= dash_before]
+                post = [pt for pt in seg if pt[1] >= dash_before]
+                if len(pre) >= 2 and len(post) >= 2:
+                    parts = [(pre, "ln dash"), (post, "ln")]
+            for part, part_cls in parts:
+                if len(part) >= 2:
+                    # Plain line chart: consecutive points joined diagonally.
+                    pts = " ".join(f"{X(i):.0f},{Y(val):.1f}"
+                                   for i, _, val, _ in part)
+                    p.append(f'<polyline class="{part_cls}" stroke="{ln["color"]}" points="{pts}"/>')
         circles = []
         for seg in segments:
             for i, yr, val, status in seg:
@@ -477,7 +633,11 @@ def school_decline_by_size(munis):
     with open(path, encoding="utf-8") as f:
         for r in csv.DictReader(f):
             if r["population_2010"]:
-                pop[r["area_code"]] = int(r["population_2010"])
+                # 2010 census population summed into the current
+                # boundary, matching the recombined school counts.
+                code = REMAP[r["area_code"]]["new_code"] \
+                    if r["area_code"] in REMAP else r["area_code"]
+                pop[code] = pop.get(code, 0) + int(r["population_2010"])
     cohort = []
     for m in munis.values():
         total = schools_total_of(m["data"])
@@ -614,7 +774,7 @@ def school_decline_by_size(munis):
                    if no_pop else
                    "対象自治体はすべて2010年国勢調査人口が取得できました。")
     return f"""<h2>小学校数の減り方と自治体の規模</h2>
-<p class="small">自治体の規模（2010年国勢調査の総人口、2010年で固定）で分けると、学校数の減り方は規模で違います。対象は2010年と2025年の両年に同じ市区町村コードで存在する{len(cohort):,}自治体です（政令指定都市は市全体で1件。市制施行・政令市移行でコードが変わった自治体は含みません）。{no_pop_note}学校数は小学校＋義務教育学校、休校・分校を含み、国立・公立・私立のすべてを含みます（所在地基準、5月1日現在）。</p>
+<p class="small">自治体の規模（2010年国勢調査の総人口、2010年で固定）で分けると、学校数の減り方は規模で違います。対象は2010年と2025年の両年の学校数がある{len(cohort):,}自治体です（政令指定都市は市全体で1件。市制施行・政令市移行でコードが変わった自治体は系列をつなぎ、2011年以降に編入合併した自治体は合併前の値を現在の市域で合計しています。人口帯分けの2010年人口も同じ境域で合計しています）。{no_pop_note}学校数は小学校＋義務教育学校、休校・分校を含み、国立・公立・私立のすべてを含みます（所在地基準、5月1日現在）。</p>
 {table}
 <p class="small">割合は帯の合計同士の変化率です（帯の合計は数百校以上あるため割合を示しています）。帯の合計の割合は、その帯の典型的な自治体の値ではありません。帯の中でも大きめの自治体の動きが合計を左右します。1万人未満の区切りは、総務省が小規模市町村の目安として使う区切りに合わせています。</p>
 <h3>自治体ごとの増減の内訳（2010年→2025年）</h3>
@@ -662,6 +822,78 @@ def waiting_html(m):
             "待機児童0人は、需要が満たされた意味ではありません。</div>")
 
 
+def change_markers(m, ref_month, ref_day):
+    """(markers, dash_before) for merger changes on one chart.
+
+    dash_before is the last year whose value was recombined by
+    summation for a statistic with the given reference date.
+    """
+    markers, dash_before = [], None
+    for c in m.get("changes", []):
+        if c["change_type"] != "編入合併":
+            continue
+        y, mo, da = (int(x) for x in c["date"].split("-"))
+        import datetime
+        frac = y + (datetime.date(y, mo, da).timetuple().tm_yday - 1) / 365
+        if all(abs(frac - f) > 1e-9 for f, _ in markers):
+            names = "・".join(x["old_name"] for x in m["changes"]
+                              if x["date"] == c["date"]
+                              and x["change_type"] == "編入合併")
+            markers.append((frac, f'{y}年{mo}月{da}日 {names}を編入合併'))
+        boundary = y if (mo, da) > (ref_month, ref_day) else y - 1
+        dash_before = max(dash_before or boundary, boundary)
+    return markers, dash_before
+
+
+def change_note_html(m):
+    """Card note for municipalities with code changes (area_changes)."""
+    notes = []
+    for c in m.get("changes", []):
+        y, mo, da = (int(x) for x in c["date"].split("-"))
+        if c["change_type"] in ("市制施行", "政令指定都市移行"):
+            notes.append(
+                f'{y}年{mo}月{da}日に{c["old_name"]}から{c["change_type"]}'
+                f'（{c["old_name"]}→{c["new_name"]}、区域は変わりません）。'
+                f'それ以前の値は{c["old_name"]}の公表値をそのままつないでいます。')
+    mergers = [c for c in m.get("changes", [])
+               if c["change_type"] == "編入合併"]
+    if mergers:
+        by_date = defaultdict(list)
+        for c in mergers:
+            by_date[c["date"]].append(c["old_name"])
+        events = "、".join(
+            f'{int(dt[:4])}年{int(dt[5:7])}月{int(dt[8:10])}日に'
+            f'{"・".join(names)}を編入合併'
+            for dt, names in sorted(by_date.items()))
+        breakdown = m.get("breakdown", {})
+        years = sorted({y for comp in breakdown.values() for y in comp})
+        # Only years where more than one component contributed.
+        years = [y for y in years
+                 if sum(1 for comp in breakdown.values() if y in comp) > 1]
+        parts = []
+        for y in years:
+            comps = [(name, comp[y]) for (code, name), comp
+                     in sorted(breakdown.items()) if y in comp]
+            parts.append(f'{y}年 ' + "＋".join(f"{n}{v}校" for n, v in comps)
+                         + f'＝{sum(v for _, v in comps)}校')
+        breakdown_text = ("小学校数の内訳: " + "、".join(parts) + "。"
+                          if parts else "")
+        notes.append(
+            f'{events}。合併前の値は、現在の市域（2025年時点の境域）に'
+            f'合わせて旧自治体の公表値を合計した当サイトの算出値です'
+            f'（出典の公表値ではありません）。グラフの紫の点線が合併時点、'
+            f'破線の区間が合算した区間です。{breakdown_text}'
+            f'正本CSVには当時の自治体の値をそのまま残しています。')
+    if m["area_code"] == "22130":
+        notes.append(
+            "2024年1月1日に行政区が7区から3区に再編されました。"
+            "区の境域が一部ずつ動くため区別の系列は組み替えておらず、"
+            "このカードは市全体の系列のみを継続して表示しています。")
+    if not notes:
+        return ""
+    return f'<div class="diff">{"".join(notes)}</div>'
+
+
 def card_html(m):
     d = m["data"]
     users = d.get("users", {})
@@ -674,21 +906,25 @@ def card_html(m):
         vals = [v[0] for v in values.values() if v[0] is not None]
         return bool(vals) and max(vals) < 10
 
+    markers_apr, dash_apr = change_markers(m, 4, 1)
+    markers_may, dash_may = change_markers(m, 5, 1)
     if small(users):
         preschool_chart = numbers_row(PRESCHOOL_YEARS, users)
     else:
         preschool_chart = line_chart(PRESCHOOL_YEARS, [
-            {"label": "保育利用者数（4月1日・居住地）", "color": "#0072B2", "values": users},
+            {"label": "保育利用者数（4月1日・居住地）", "color": "#0072B2",
+             "values": users, "dash_before": dash_apr},
             {"label": "0〜4歳人口（1月1日・住基）", "color": "#999999", "values": pop04, "dash": True},
-        ])
+        ], markers=markers_apr)
     if small(enroll) and small(enroll_comp):
         school_chart = numbers_row(SCHOOL_YEARS, enroll)
     else:
         school_chart = line_chart(SCHOOL_YEARS, [
-            {"label": "小学校在籍者数（5月1日・所在地）", "color": "#009E73", "values": enroll},
+            {"label": "小学校在籍者数（5月1日・所在地）", "color": "#009E73",
+             "values": enroll, "dash_before": dash_may},
             {"label": "義務教育学校在籍者数", "color": "#E69F00", "values": enroll_comp},
             {"label": "5〜9歳人口（住基）", "color": "#999999", "values": pop59, "dash": True},
-        ], breaks_before={2013, 2014})
+        ], breaks_before={2013, 2014}, markers=markers_may)
     # School-count trend: elementary + compulsory-education schools
     # (including suspended/branch schools), same series as the
     # school_events text below. Compulsory-education schools did not
@@ -709,9 +945,10 @@ def card_html(m):
                          unit="事業所")
     schools_chart = line_chart(SCHOOL_YEARS, [
         {"label": "小学校＋義務教育学校の数（休校・分校を含む）",
-         "color": "#D55E00", "values": schools_total},
+         "color": "#D55E00", "values": schools_total,
+         "dash_before": dash_may},
     ], w=160, h=72, unit="校", legend=False, sparse=True,
-        svg_class="sm", axis="range")
+        svg_class="sm", axis="range", markers=markers_may)
     events = school_events(m)
     events_html = ""
     if events:
@@ -720,6 +957,7 @@ def card_html(m):
     applicants = diff_text(d.get("applicants", {}), reversed(PRESCHOOL_YEARS))
     return f"""<div class="card fac-card">
 <div class="nm">{esc(m['name'])} <span class="small">{esc(m['area_code'])}</span></div>
+{change_note_html(m)}
 <div class="fac-sec">就学前施設数の推移（所在地基準、2015〜2024年）</div>
 {preschool_fac_chart}
 <div class="diff">保育所＋保育所型は10月1日、幼保連携型・幼稚園（幼稚園型含む）は5月1日現在。地域型保育（別枠）: {esc(regional)}。地方裁量型は含みません。</div>
@@ -807,6 +1045,7 @@ EXTRA_CSS = """
 .gt{font-size:9px;fill:#5c6470;text-anchor:end}
 .gy{font-size:8px;fill:#5c6470;text-anchor:middle}
 .bk{stroke:#b3541e;stroke-dasharray:3 3;fill:none}
+.mg{stroke:#7a4a9e;stroke-dasharray:2 2;fill:none;stroke-width:2;stroke-opacity:.7}
 .ln{fill:none;stroke-width:1.8}
 .ln.dash{stroke-dasharray:4 3}
 .pt circle{r:2.6px;stroke:transparent;stroke-width:9px;cursor:pointer}
@@ -871,10 +1110,12 @@ def main():
             "preschool_years": PRESCHOOL_YEARS, "school_years": SCHOOL_YEARS,
             "breaks": [b for b in breaks],
             "municipalities": [
-                {"area_code": m["area_code"], "name": m["name"],
-                 "area_type": m["area_type"],
-                 "data": {k: {str(y): v for y, v in vals.items()}
-                          for k, vals in m["data"].items()}}
+                dict({"area_code": m["area_code"], "name": m["name"],
+                      "area_type": m["area_type"],
+                      "data": {k: {str(y): v for y, v in vals.items()}
+                               for k, vals in m["data"].items()}},
+                     **({"area_changes": m["changes"]}
+                        if m.get("changes") else {}))
                 for m in lst],
         }
         with open(os.path.join(json_dir, code + ".json"), "w", encoding="utf-8") as f:
@@ -884,7 +1125,7 @@ def main():
         body = f"""<nav class="crumbs"><a href="../../../index.html">トップ</a> ＞ <a href="../index.html">就学前・小学校</a> ＞ {esc(pname)}</nav>
 <h1>{esc(pname)}の就学前・小学校</h1>
 <p class="lede">市区町村ごとの施設数（就学前施設・小学校＋義務教育学校）の推移を先に、人数（保育利用者数・待機児童数・小学校在籍者数）を補助として後に並べたカードです。児童数は出生数に遅れてくる数字のため、このページでは施設の比較を主役にしています。政令指定都市は市全体で1件とし、区ごとの数は含みません。割り算による率は出さず、変化は実数の差で示します。順位付けはしません。</p>
-<div class="note">読み方: 施設数は所在地基準です（保育所＋保育所型は10月1日現在、幼保連携型・幼稚園・小学校は5月1日現在。就学前施設数は2024年まで）。保育利用者数は4月1日・居住地基準（0〜5歳クラス相当）で、住基の0〜4歳人口（1月1日）とは年齢幅が違います。小学校在籍者数は5月1日・所在地基準で、住基の5〜9歳人口とは年齢幅も計上基準も違います。どちらも割り算の分母には使えません。各カードの縦軸はその自治体の値の範囲に合わせています（カードごとに目盛が違います。施設数の小さいグラフは変化が見えるよう0から始めない場合があり、下限と上限を目盛に示しています。人数のグラフは0から始まります）。点にカーソルを合わせる（タッチする）と年と実数が出ます。「―」は公表値がないこと（0とは別）、0は「0」と表示します。定義の境目では線を切り、境目をまたぐ増減は計算していません。</div>
+<div class="note">読み方: 施設数は所在地基準です（保育所＋保育所型は10月1日現在、幼保連携型・幼稚園・小学校は5月1日現在。就学前施設数は2024年まで）。保育利用者数は4月1日・居住地基準（0〜5歳クラス相当）で、住基の0〜4歳人口（1月1日）とは年齢幅が違います。小学校在籍者数は5月1日・所在地基準で、住基の5〜9歳人口とは年齢幅も計上基準も違います。どちらも割り算の分母には使えません。各カードの縦軸はその自治体の値の範囲に合わせています（カードごとに目盛が違います。施設数の小さいグラフは変化が見えるよう0から始めない場合があり、下限と上限を目盛に示しています。人数のグラフは0から始まります）。点にカーソルを合わせる（タッチする）と年と実数が出ます。「―」は公表値がないこと（0とは別）、0は「0」と表示します。定義の境目では線を切り、境目をまたぐ増減は計算していません。市制施行・政令指定都市移行でコードが変わった自治体は、区域が変わらないため系列をつないでいます。編入合併した自治体は、合併前の値を現在の市域（2025年時点の境域）で合計して連続表示しています（紫の点線が合併時点、破線が合算区間。合算値は当サイトの算出値で、出典の公表値ではありません。帰属は各統計の基準日時点で有効だった境域によります）。組み替え表は reference/area_changes.csv、正本CSVの値は当時の自治体のままです。区再編（浜松市）の区別系列は、境域が一部ずつ動くため組み替えていません。</div>
 <div class="cards">{cards}</div>
 <p class="small">出典: こども家庭庁「保育所等関連状況取りまとめ」、文部科学省「学校基本調査」、総務省「住民基本台帳に基づく人口、人口動態及び世帯数調査」。データ: <a href="https://github.com/bon-taira/heibon-data">bon-taira/heibon-data</a>（表示用JSON: <a href="../../../data/facilities/{code}.json">{code}.json</a>）</p>"""
         with open(os.path.join(pref_dir, code + ".html"), "w", encoding="utf-8") as f:
@@ -1059,6 +1300,7 @@ def main():
 <p class="small">次の境目では線を切り、境目をまたぐ増減は計算しません（段差表 reference/breaks.csv をデータとして持ち、表示はそこから作っています）。</p>
 <ul>{break_items}</ul>
 <h2>データについて</h2>
+<p>市区町村の境域の変更については、市制施行・政令指定都市移行（区域不変）は系列をつなぎ、編入合併は合併前の値を現在の市域（2025年時点の境域）で合計して表示しています（合算値は当サイトの算出値です）。組み替え表は <a href="https://github.com/bon-taira/heibon-data/blob/main/reference/area_changes.csv">reference/area_changes.csv</a> に置き、正本CSVの値は当時の自治体のまま残しています。出生数ページにはこの組み替えを適用していません。</p>
 <p>正本は正規化した縦持ちCSV（事実表＋系列辞書・地域辞書・注記辞書）で、結合すると16列の縦持ちCSVに完全一致します。配布用に結合済み16列の都道府県別CSV（zip）と全国Parquetを用意します。施設種別・設置者別・学級数・定員などの内訳は、正本データに収録しています（このページのカードには主系列だけを出しています）。企業主導型保育・認可外保育施設、特別支援学校の小学部は含まれていません。</p>
 <p>出典: こども家庭庁「保育所等関連状況取りまとめ」、文部科学省「学校基本調査」、厚生労働省「社会福祉施設等調査」、総務省「住民基本台帳に基づく人口、人口動態及び世帯数調査」、総務省統計局「平成22年国勢調査 都道府県・市区町村別主要統計表」（人口帯分けに使用）を基に平凡生活が加工して作成。ライセンス: 加工部分は CC BY 4.0 です。</p>"""
     with open(os.path.join(SITE, "datasets", "facilities", "index.html"), "w", encoding="utf-8") as f:
