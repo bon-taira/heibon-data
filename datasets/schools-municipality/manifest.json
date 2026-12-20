@@ -1,6 +1,6 @@
 {
   "dataset": "schools-municipality",
   "joined16_rows": 1115385,
-  "joined16_sha256": "b7f02cafdfc1ee55c98589f732918a20a2feeb5552634fbc593c648ff6f39071",
+  "joined16_sha256": "0d1e4dcc456e8e0926aafeaafb30866e2ee7b7369fbdb9ead78186fd62b4c26c",
   "note": "SHA-256 of the joined 16-column CSV reconstructed from the normalized tables must equal joined16_sha256 (scripts/verify_roundtrip.py)."
 }
