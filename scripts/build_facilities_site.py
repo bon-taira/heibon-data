@@ -450,6 +450,186 @@ def dist_table(bins, columns):
             f"</thead><tbody>{''.join(rows)}</tbody></table></div>")
 
 
+POP_BANDS = [
+    (0, 5000, "5,000人未満"), (5000, 10000, "5,000〜9,999人"),
+    (10000, 30000, "10,000〜29,999人"), (30000, 100000, "30,000〜99,999人"),
+    (100000, 300000, "100,000〜299,999人"), (300000, 10**9, "300,000人以上"),
+]
+# Okabe-Ito palette (same family as the births page), in category order.
+CHANGE_CATS = [
+    ("減少なし", "#999999"), ("1校減", "#56B4E9"), ("2校減", "#0072B2"),
+    ("3校以上減", "#D55E00"), ("増加", "#009E73"),
+]
+
+
+def school_decline_by_size(munis):
+    """Section: school-count decline by municipality population band.
+
+    Bands are fixed by 2010 census population (reference/
+    census2010_population.csv; see its README for source). Cohort:
+    municipalities present with a school count in both 2010 and 2025
+    under the same code (designated cities as one city). School count
+    = elementary + compulsory-education, incl. suspended/branch,
+    all operators (national/public/private).
+    """
+    pop = {}
+    path = os.path.join(ROOT, "reference", "census2010_population.csv")
+    with open(path, encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            if r["population_2010"]:
+                pop[r["area_code"]] = int(r["population_2010"])
+    cohort = []
+    for m in munis.values():
+        total = schools_total_of(m["data"])
+        if total[2010][0] is not None and total[2025][0] is not None:
+            cohort.append((m, total))
+    no_pop = [m["area_code"] for m, _ in cohort if m["area_code"] not in pop]
+    cohort = [(m, t) for m, t in cohort if m["area_code"] in pop]
+
+    bands = []
+    for lo, hi, label in POP_BANDS:
+        members = [(m, t) for m, t in cohort if lo <= pop[m["area_code"]] < hi]
+        by_year = {y: sum(t[y][0] for _, t in members
+                          if t[y][0] is not None)
+                   for y in SCHOOL_YEARS}
+        cats = [0] * len(CHANGE_CATS)
+        for _, t in members:
+            d = t[2025][0] - t[2010][0]
+            cats[0 if d == 0 else 1 if d == -1 else 2 if d == -2
+                 else 3 if d <= -3 else 4] += 1
+        bands.append({
+            "label": label, "n": len(members), "by_year": by_year,
+            "cats": cats,
+            "one2010": sum(1 for _, t in members if t[2010][0] == 1),
+            "one2025": sum(1 for _, t in members if t[2025][0] == 1),
+        })
+
+    rows = []
+    for b in bands:
+        s10, s25 = b["by_year"][2010], b["by_year"][2025]
+        pct = (s25 - s10) / s10 * 100 if s10 else 0
+        rows.append(
+            f"<tr><td>{esc(b['label'])}</td><td>{b['n']:,}</td>"
+            f"<td>{s10:,}</td><td>{s25:,}</td><td>{s25-s10:+,}</td>"
+            f"<td>{pct:+.1f}%</td><td>{b['one2010']:,}</td>"
+            f"<td>{b['one2025']:,}</td></tr>")
+    t10 = sum(b["by_year"][2010] for b in bands)
+    t25 = sum(b["by_year"][2025] for b in bands)
+    rows.append(
+        f"<tr><td>計</td><td>{len(cohort):,}</td><td>{t10:,}</td>"
+        f"<td>{t25:,}</td><td>{t25-t10:+,}</td>"
+        f"<td>{(t25-t10)/t10*100:+.1f}%</td>"
+        f"<td>{sum(b['one2010'] for b in bands):,}</td>"
+        f"<td>{sum(b['one2025'] for b in bands):,}</td></tr>")
+    table = ('<div class="tblwrap"><table><thead><tr><th>2010年人口帯</th>'
+             "<th>自治体数</th><th>学校数 2010年</th><th>学校数 2025年</th>"
+             "<th>差（校）</th><th>割合</th><th>1校の自治体数 2010年</th>"
+             "<th>1校の自治体数 2025年</th></tr></thead>"
+             f"<tbody>{''.join(rows)}</tbody></table></div>")
+
+    # Stacked horizontal bars: municipalities per change category.
+    w, row_h, padL, padR = 680, 30, 128, 8
+    h = row_h * len(bands) + 6
+    max_n = max(b["n"] for b in bands)
+    p = [f'<svg width="100%" viewBox="0 0 {w} {h}" role="img">']
+    for i, b in enumerate(bands):
+        y = i * row_h + 4
+        p.append(f'<text x="{padL-6}" y="{y+15}" font-size="11" '
+                 f'fill="#333" text-anchor="end">{esc(b["label"])}</text>')
+        x = padL
+        for (cat, color), cnt in zip(CHANGE_CATS, b["cats"]):
+            if not cnt:
+                continue
+            seg_w = cnt / max_n * (w - padL - padR)
+            tip = f'{b["label"]} {cat}: {cnt:,}自治体'
+            p.append(f'<rect x="{x:.1f}" y="{y}" width="{seg_w:.1f}" '
+                     f'height="20" fill="{color}" data-tip="{esc(tip)}"/>')
+            if seg_w >= 30:
+                p.append(f'<text x="{x+seg_w/2:.1f}" y="{y+14}" '
+                         f'font-size="11" fill="#fff" '
+                         f'text-anchor="middle">{cnt:,}</text>')
+            x += seg_w
+    p.append("</svg>")
+    legend = "　".join(
+        f'<span><span class="sw" style="background:{c}"></span>{esc(n)}</span>'
+        for n, c in CHANGE_CATS)
+    bars = "".join(p) + f'<div class="legend">{legend}</div>'
+
+    # Index lines (2010=100) per band; hover shows year, index, count.
+    colors = ["#D55E00", "#E69F00", "#009E73", "#0072B2", "#56B4E9",
+              "#CC79A7"]
+    iw, ih, ipadL, ipadR, ipadT, ipadB = 680, 190, 40, 12, 10, 22
+    idx_max, idx_tick = 110, 10
+
+    def X(i):
+        return ipadL + i * (iw - ipadL - ipadR) / (len(SCHOOL_YEARS) - 1)
+
+    def Y(v):
+        return ipadT + (idx_max - v) / idx_max * (ih - ipadT - ipadB)
+
+    p = [f'<svg width="100%" viewBox="0 0 {iw} {ih}" role="img">']
+    for v in range(0, idx_max + 1, idx_tick):
+        p.append(f'<line x1="{ipadL}" y1="{Y(v):.1f}" x2="{iw-ipadR}" '
+                 f'y2="{Y(v):.1f}" stroke="#e3e7ec"/>')
+        if v % 20 == 0:
+            p.append(f'<text x="{ipadL-6}" y="{Y(v)+4:.1f}" font-size="11" '
+                     f'fill="#5c6470" text-anchor="end">{v}</text>')
+    p.append(f'<line x1="{ipadL}" y1="{Y(100):.1f}" x2="{iw-ipadR}" '
+             f'y2="{Y(100):.1f}" stroke="#595959" stroke-width="1.4"/>')
+    for i, yr in enumerate(SCHOOL_YEARS):
+        if i % 3 == 0 or i == len(SCHOOL_YEARS) - 1:
+            p.append(f'<text x="{X(i):.1f}" y="{ih-6}" font-size="10" '
+                     f'fill="#5c6470" text-anchor="middle">{yr}</text>')
+    for b, color in zip(bands, colors):
+        base = b["by_year"][2010]
+        pts, circles = [], []
+        for i, yr in enumerate(SCHOOL_YEARS):
+            v = b["by_year"][yr]
+            idx = v / base * 100
+            pts.append(f"{X(i):.1f},{Y(idx):.1f}")
+            tip = f'{b["label"]} {yr}年: {v:,}校（指数 {idx:.1f}）'
+            circles.append(
+                f'<circle cx="{X(i):.1f}" cy="{Y(idx):.1f}" r="4" '
+                f'fill="{color}" stroke="transparent" stroke-width="10" '
+                f'data-tip="{esc(tip)}"/>')
+        p.append(f'<polyline fill="none" stroke="{color}" '
+                 f'stroke-width="2.2" points="{" ".join(pts)}"/>')
+        p.append("".join(circles))
+    p.append("</svg>")
+    legend = "　".join(
+        f'<span><span class="sw" style="background:{c}"></span>'
+        f'{esc(b["label"])}（{b["n"]:,}自治体）</span>'
+        for b, c in zip(bands, colors))
+    index_chart = "".join(p) + f'<div class="legend">{legend}</div>'
+
+    # Municipalities with exactly one school, by year (same cohort).
+    one_by_year = {y: [sum(1 for _, t in cohort if t[y][0] == 1), ""]
+                   for y in SCHOOL_YEARS}
+    one_chart = line_chart(SCHOOL_YEARS, [
+        {"label": "1校の自治体数", "color": "#D55E00",
+         "values": one_by_year}], w=680, h=150, unit="自治体",
+        legend=False)
+
+    no_pop_note = (f"人口が取得できず除外した自治体は{len(no_pop)}件です。"
+                   if no_pop else
+                   "対象自治体はすべて2010年国勢調査人口が取得できました。")
+    return f"""<h2>小学校数の減り方と自治体の規模</h2>
+<p class="small">自治体の規模（2010年国勢調査の総人口、2010年で固定）で分けると、学校数の減り方は規模で違います。対象は2010年と2025年の両年に同じ市区町村コードで存在する{len(cohort):,}自治体です（政令指定都市は市全体で1件。市制施行・政令市移行でコードが変わった自治体は含みません）。{no_pop_note}学校数は小学校＋義務教育学校、休校・分校を含み、国立・公立・私立のすべてを含みます（所在地基準、5月1日現在）。</p>
+{table}
+<p class="small">割合は帯の合計同士の変化率です（帯の合計は数百校以上あるため割合を示しています）。帯の合計の割合は、その帯の典型的な自治体の値ではありません。帯の中でも大きめの自治体の動きが合計を左右します。1万人未満の区切りは、総務省が小規模市町村の目安として使う区切りに合わせています。</p>
+<h3>自治体ごとの増減の内訳（2010年→2025年）</h3>
+{bars}
+<p class="small">帯ごとに、学校数が減らなかった自治体、1校・2校・3校以上減った自治体、増えた自治体の数です。棒の長さは自治体数で、帯の並びは人口順に固定しています（順位ではありません）。</p>
+<h3>規模帯別の学校数合計の指数推移（2010年=100）</h3>
+{index_chart}
+<p class="small">点にカーソルを合わせる（タッチする）と、年と実数と指数が出ます。</p>
+<h3>1校の自治体数の推移</h3>
+{one_chart}
+<p class="small">学校教育法第38条により、市町村は学齢児童を就学させるに必要な小学校（または義務教育学校）を設置しなければなりません。そのため自治体は原則として学校を0校にできません（市町村の組合による共同設置や、他の市町村への教育事務の委託が例外です）。2010年に1校だった自治体が2025年も1校のままなのは、この設置義務が床になっているためと考えられます。</p>
+<div class="note">読み方: 学校数には休校中・分校の学校を含みます。数が減るのは学校が廃止された時点であり、児童がいなくなった時点より遅れて見えます。休校のまま残す自治体が多い小規模帯ほど、減少は小さく遅れて見える可能性があります。2010年以降の減少には、平成の合併の後に進んだ学校統廃合（遅行統合）も含まれます。規模帯は原因ではなく、ここに示すのは規模帯ごとの記述です。高齢化の進み方や面積など、規模と重なる条件が別にあります。</div>
+"""
+
+
 def waiting_html(m):
     vals = m["data"].get("waiting", {})
     cells = []
@@ -865,6 +1045,7 @@ def main():
 <h3>待機児童数の階級別自治体数（補助、新要領の2018年度以降）</h3>
 {waiting_dist}
 <p class="small">待機児童0人は、需要が満たされた意味ではありません。</p>
+{school_decline_by_size(munis)}
 <h2>補助：人数の全国合計</h2>
 <h3>保育利用者数（4月1日・居住地基準、2015〜2026年度、2021年度は欠測）</h3>
 {users_nat_chart}
@@ -879,7 +1060,7 @@ def main():
 <ul>{break_items}</ul>
 <h2>データについて</h2>
 <p>正本は正規化した縦持ちCSV（事実表＋系列辞書・地域辞書・注記辞書）で、結合すると16列の縦持ちCSVに完全一致します。配布用に結合済み16列の都道府県別CSV（zip）と全国Parquetを用意します。施設種別・設置者別・学級数・定員などの内訳は、正本データに収録しています（このページのカードには主系列だけを出しています）。企業主導型保育・認可外保育施設、特別支援学校の小学部は含まれていません。</p>
-<p>出典: こども家庭庁「保育所等関連状況取りまとめ」、文部科学省「学校基本調査」、厚生労働省「社会福祉施設等調査」、総務省「住民基本台帳に基づく人口、人口動態及び世帯数調査」を基に平凡生活が加工して作成。ライセンス: 加工部分は CC BY 4.0 です。</p>"""
+<p>出典: こども家庭庁「保育所等関連状況取りまとめ」、文部科学省「学校基本調査」、厚生労働省「社会福祉施設等調査」、総務省「住民基本台帳に基づく人口、人口動態及び世帯数調査」、総務省統計局「平成22年国勢調査 都道府県・市区町村別主要統計表」（人口帯分けに使用）を基に平凡生活が加工して作成。ライセンス: 加工部分は CC BY 4.0 です。</p>"""
     with open(os.path.join(SITE, "datasets", "facilities", "index.html"), "w", encoding="utf-8") as f:
         f.write(page("市区町村別の就学前・小学校（施設数）", body, depth=2,
                      extra_js=INDEX_JS))
