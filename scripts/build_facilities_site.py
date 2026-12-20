@@ -74,7 +74,7 @@ def load_area_changes():
     """
     path = os.path.join(ROOT, "reference", "area_changes.csv")
     with open(path, encoding="utf-8") as f:
-        return list(csv.DictReader(f))
+        return [r for r in csv.DictReader(f) if r.get("scope", "both") != "births"]
 
 
 AREA_CHANGES = load_area_changes()
@@ -92,7 +92,7 @@ def esc(s):
 def load_breaks():
     path = os.path.join(ROOT, "reference", "breaks.csv")
     with open(path, encoding="utf-8") as f:
-        return list(csv.DictReader(f))
+        return [r for r in csv.DictReader(f) if r.get("scope", "both") != "births"]
 
 
 def collect():
@@ -1114,7 +1114,8 @@ def main():
                       "area_type": m["area_type"],
                       "data": {k: {str(y): v for y, v in vals.items()}
                                for k, vals in m["data"].items()}},
-                     **({"area_changes": m["changes"]}
+                     **({"area_changes": [{k: v for k, v in c.items() if k != "scope"}
+                                          for c in m["changes"]]}
                         if m.get("changes") else {}))
                 for m in lst],
         }
@@ -1300,7 +1301,7 @@ def main():
 <p class="small">次の境目では線を切り、境目をまたぐ増減は計算しません（段差表 reference/breaks.csv をデータとして持ち、表示はそこから作っています）。</p>
 <ul>{break_items}</ul>
 <h2>データについて</h2>
-<p>市区町村の境域の変更については、市制施行・政令指定都市移行（区域不変）は系列をつなぎ、編入合併は合併前の値を現在の市域（2025年時点の境域）で合計して表示しています（合算値は当サイトの算出値です）。組み替え表は <a href="https://github.com/bon-taira/heibon-data/blob/main/reference/area_changes.csv">reference/area_changes.csv</a> に置き、正本CSVの値は当時の自治体のまま残しています。出生数ページにはこの組み替えを適用していません。</p>
+<p>市区町村の境域の変更については、市制施行・政令指定都市移行（区域不変）は系列をつなぎ、編入合併は合併前の値を現在の市域（2025年時点の境域）で合計して表示しています（合算値は当サイトの算出値です）。組み替え表は <a href="https://github.com/bon-taira/heibon-data/blob/main/reference/area_changes.csv">reference/area_changes.csv</a> に置き、正本CSVの値は当時の自治体のまま残しています。出生数ページにも同じ原則を適用しています（2010年の合併分を含む）。</p>
 <p>正本は正規化した縦持ちCSV（事実表＋系列辞書・地域辞書・注記辞書）で、結合すると16列の縦持ちCSVに完全一致します。配布用に結合済み16列の都道府県別CSV（zip）と全国Parquetを用意します。施設種別・設置者別・学級数・定員などの内訳は、正本データに収録しています（このページのカードには主系列だけを出しています）。企業主導型保育・認可外保育施設、特別支援学校の小学部は含まれていません。</p>
 <p>出典: こども家庭庁「保育所等関連状況取りまとめ」、文部科学省「学校基本調査」、厚生労働省「社会福祉施設等調査」、総務省「住民基本台帳に基づく人口、人口動態及び世帯数調査」、総務省統計局「平成22年国勢調査 都道府県・市区町村別主要統計表」（人口帯分けに使用）を基に平凡生活が加工して作成。ライセンス: 加工部分は CC BY 4.0 です。</p>"""
     with open(os.path.join(SITE, "datasets", "facilities", "index.html"), "w", encoding="utf-8") as f:

@@ -126,7 +126,35 @@ def load_master():
             m[r["area_code"]] = r
     return m
 
-def mini_line(series, w=230, h=64):
+def load_area_changes():
+    """Code changes from reference/area_changes.csv (scope both/births).
+
+    Display recombination (2026-12-20 decision): births are a
+    calendar-year flow, so in a mid-year merger the source splits the
+    year between old and new codes; summing the components gives the
+    full-year value for the current boundary. Boundary-unchanged
+    changes （市制施行・政令市移行・コード変更） simply connect.
+    Exception: in the 政令指定都市移行 year the new designated-city
+    row already equals old-code part + ward sum (verified for
+    相模原市2010・熊本市2012), so it must not be summed again.
+    浜松市 old wards have no new_code: ward series are not recombined
+    (the city total is continuous). Canonical CSV keeps values as
+    published under the municipality of their time.
+    """
+    path = os.path.join(ROOT, "reference", "area_changes.csv")
+    with open(path, encoding="utf-8") as f:
+        return [r for r in csv.DictReader(f)
+                if r.get("scope", "both") != "facilities"]
+
+AREA_CHANGES = load_area_changes()
+REMAP = {c["old_code"]: c for c in AREA_CHANGES if c["new_code"]}
+CHANGES_BY_NEW = {}
+for _c in AREA_CHANGES:
+    if _c["new_code"]:
+        CHANGES_BY_NEW.setdefault(_c["new_code"], []).append(_c)
+
+def mini_line(series, w=230, h=64, markers=(), dash_before=None,
+              combined_years=()):
     vals = [v for _, v in series if v is not None]
     if not vals:
         return '<span class="small">公表値なし</span>'
@@ -145,9 +173,24 @@ def mini_line(series, w=230, h=64):
     p.append(f'<text x="{padL-3}" y="{h-13}" font-size="9" fill="#5c6470" text-anchor="end">0</text>')
     p.append(f'<text x="{padL}" y="{h-2}" font-size="9" fill="#5c6470">2010</text>')
     p.append(f'<text x="{w-4}" y="{h-2}" font-size="9" fill="#5c6470" text-anchor="end">2025</text>')
-    p.append('<polyline fill="none" stroke="#0072B2" stroke-width="1.6" points="' + " ".join(f"{x:.1f},{y:.1f}" for x, y, _, _ in pts) + '"/>')
+    for frac_year, tip in markers:
+        mx_pos = padL + (frac_year - YEARS[0]) * (w - padL - 4) / (n - 1)
+        if padL <= mx_pos <= w - 4:
+            p.append(f'<line x1="{mx_pos:.1f}" y1="10" x2="{mx_pos:.1f}" y2="{h-16}" '
+                     f'stroke="#7a4a9e" stroke-width="1.6" stroke-dasharray="2 2" opacity="0.7">'
+                     f'<title>{esc(tip)}</title></line>')
+    if dash_before is not None:
+        pre = [pt for pt in pts if pt[2] <= dash_before]
+        post = [pt for pt in pts if pt[2] >= dash_before]
+        if len(pre) >= 2 and len(post) >= 2:
+            p.append('<polyline fill="none" stroke="#0072B2" stroke-width="1.6" stroke-dasharray="4 3" points="' + " ".join(f"{x:.1f},{y:.1f}" for x, y, _, _ in pre) + '"/>')
+            p.append('<polyline fill="none" stroke="#0072B2" stroke-width="1.6" points="' + " ".join(f"{x:.1f},{y:.1f}" for x, y, _, _ in post) + '"/>')
+        else:
+            p.append('<polyline fill="none" stroke="#0072B2" stroke-width="1.6" points="' + " ".join(f"{x:.1f},{y:.1f}" for x, y, _, _ in pts) + '"/>')
+    else:
+        p.append('<polyline fill="none" stroke="#0072B2" stroke-width="1.6" points="' + " ".join(f"{x:.1f},{y:.1f}" for x, y, _, _ in pts) + '"/>')
     for x, y, yr, v in pts:
-        tip = f"{yr}年 {v:,}人"
+        tip = f"{yr}年 {v:,}人" + ("（現行区域に合算）" if yr in combined_years else "")
         p.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.6" fill="#0072B2" data-tip="{tip}" onmousemove="showTip(event,this.dataset.tip)" onmouseleave="hideTip()"><title>{tip}</title></circle>')
     if pts:
         fx, fy, _, fv = pts[0]
@@ -266,6 +309,45 @@ def scatter_svg(points, w=680, h=300):
     s.append("</svg>")
     return "".join(s)
 
+def change_note(code, combined):
+    """Card note + (markers, dash_before, combined_years) for a code."""
+    changes = CHANGES_BY_NEW.get(code, [])
+    notes, markers, dash_before = [], [], None
+    import datetime
+    for c in changes:
+        y, mo, da = (int(x) for x in c["date"].split("-"))
+        if c["change_type"] in ("市制施行", "政令指定都市移行", "コード変更"):
+            notes.append(f'{y}年{mo}月{da}日に{c["old_name"]}から'
+                         f'{c["change_type"]}（{c["old_name"]}→{c["new_name"]}、'
+                         f'区域は変わりません）。')
+    mergers = [c for c in changes if "合併" in c["change_type"]]
+    if mergers:
+        by_date = {}
+        for c in mergers:
+            by_date.setdefault(c["date"], []).append(c)
+        events = []
+        for dt, cs in sorted(by_date.items()):
+            y, mo, da = (int(x) for x in dt.split("-"))
+            names = "・".join(c["old_name"] for c in cs)
+            events.append(f'{y}年{mo}月{da}日に{names}と{cs[0]["change_type"]}')
+            frac = y + (datetime.date(y, mo, da).timetuple().tm_yday - 1) / 365
+            markers.append((frac, f'{y}年{mo}月{da}日 {names}と{cs[0]["change_type"]}'))
+            dash_before = max(dash_before or y, y)
+        notes.append("、".join(events) +
+                     "。合併前の値は現在の区域に合わせて合計しています"
+                     "（紫の点線が合併時点、破線が合算区間。年途中合併の年は"
+                     "旧・新コード分を合わせた通年値で、原典の単一コードの"
+                     "値とは一致しません）。")
+    years = sorted(y for (cd, y) in combined if cd == code)
+    if years:
+        notes.append("内訳: " + "、".join(combined[(code, y)] for y in years) + "。")
+    if code == "22130":
+        notes.append("2024年1月1日に行政区が7区から3区に再編されました。"
+                     "区の境域が一部ずつ動くため区別の系列は組み替えておらず、"
+                     "このカードは市全体の系列のみを継続して表示しています。")
+    html_note = f'<div class="diff">{"".join(notes)}</div>' if notes else ""
+    return html_note, markers, dash_before, set(years)
+
 def page(title, body, depth=0, script=""):
     rel = "../" * depth
     return f"""<!DOCTYPE html>
@@ -284,10 +366,44 @@ def main():
     rows = load_rows()
     master = load_master()
     by, meta = {}, {}
+    components = {}  # (new_code, year) -> [(code, name, value)]
     for r in rows:
         v = int(r["value"]) if r["value"] != "" else None
-        by[(r["area_code"], int(r["year"]))] = (v, r["status"])
-        meta[r["area_code"]] = (r["area_name"], r["pref_name"], r["area_type"])
+        code = REMAP[r["area_code"]]["new_code"] if r["area_code"] in REMAP \
+            else r["area_code"]
+        components.setdefault((code, int(r["year"])), []).append(
+            (r["area_code"], r["area_name"], v, r["status"]))
+        if code in master:
+            m = master[code]
+            meta[code] = (m["area_name"], m["pref_name"], m["area_type"])
+        else:
+            meta[code] = (r["area_name"], r["pref_name"], r["area_type"])
+    combined = {}  # (code, year) -> breakdown text, only when summed
+    for (code, year), comps in components.items():
+        if len(comps) == 1:
+            by[(code, year)] = (comps[0][2], comps[0][3])
+            continue
+        designated = [c for c in CHANGES_BY_NEW.get(code, [])
+                      if c["change_type"] == "政令指定都市移行"]
+        new_comp = [c for c in comps if c[0] == code]
+        if designated and new_comp and new_comp[0][2] is not None:
+            # Designated-city row already includes the old-code part.
+            by[(code, year)] = (new_comp[0][2], "recombined")
+            old = [c for c in comps if c[0] != code]
+            combined[(code, year)] = (
+                f'{year}年は旧コード分' +
+                "＋".join(f"{n}{v:,}人" for _, n, v, _ in old if v is not None) +
+                f'を含んだ通年値{new_comp[0][2]:,}人')
+            continue
+        if any(v is None for _, _, v, _ in comps):
+            by[(code, year)] = (None, "not_available")
+            continue
+        total = sum(v for _, _, v, _ in comps)
+        by[(code, year)] = (total, "recombined")
+        combined[(code, year)] = (
+            f"{year}年 " +
+            "＋".join(f"{n}{v:,}人" for _, n, v, _ in comps) +
+            f"＝{total:,}人")
     prefs = sorted([c for c, m in meta.items() if m[2] == "prefecture"])
     os.makedirs(os.path.join(SITE, "datasets", "births", "pref"), exist_ok=True)
     os.makedirs(os.path.join(SITE, "data"), exist_ok=True)
@@ -336,12 +452,16 @@ def main():
             if latest is not None and prev is not None:
                 d = latest - prev
                 diff = f"前年から {'+' if d > 0 else ''}{d}人"
-            hist = "" if c in master else "（当時の自治体）"
-            cards.append(f'<div class="card"><div class="nm">{esc(name)}{hist}</div>{mini_line(series)}'
+            note_html, markers, dash_before, combined_years = \
+                change_note(c, combined)
+            cards.append(f'<div class="card"><div class="nm">{esc(name)}</div>{note_html}'
+                         f'{mini_line(series, markers=markers, dash_before=dash_before, combined_years=combined_years)}'
                          f'<div class="big">{latest if latest is not None else "―"} 人 <span class="small">（2025年）</span></div>'
                          f'<div class="diff">{esc(diff)}</div></div>')
-            cells = "".join(f"<td>{by.get((c, y), (None, ''))[0] if by.get((c, y), (None, ''))[0] is not None else '―'}</td>" for y in YEARS)
-            trows.append(f"<tr><td>{esc(name)}{hist}</td>{cells}</tr>")
+            cells = "".join(
+                f"<td>{by.get((c, y), (None, ''))[0] if by.get((c, y), (None, ''))[0] is not None else '―'}"
+                f"{'*' if (c, y) in combined else ''}</td>" for y in YEARS)
+            trows.append(f"<tr><td>{esc(name)}</td>{cells}</tr>")
         head = "".join(f"<th>{y}</th>" for y in YEARS)
         ptotal = {"name": pname + "（合計）", "values": series_of(pc)}
         pseries = [(y, by.get((pc, y), (None, ""))[0]) for y in YEARS]
@@ -381,7 +501,7 @@ redrawPref();
 <div class="cards">{''.join(cards)}</div>
 <h2>市区町村ごとの出生数（表）</h2>
 <div class="tblwrap"><table><thead><tr><th>市区町村</th>{head}</tr></thead><tbody>{''.join(trows)}</tbody></table></div>
-<div class="note">「―」は、その年の公表値がないことを示します（0人とは別です）。0人の場合は「0」と表示します。合併などで当時の自治体名のまま載せている行には（当時の自治体）と付けています。</div>
+<div class="note">「―」は、その年の公表値がないことを示します（0人とは別です）。0人の場合は「0」と表示します。合併した自治体は、合併前の値を現在の区域に合わせて合計して連続表示しています（表の*印が合算した年で、内訳はカードに書いています。年途中合併の年は旧・新コード分を合わせた通年値であり、原典の単一コードの値とは一致しません）。市制施行・政令指定都市移行・コード変更（区域不変）は系列をつないでいます。組み替え表は reference/area_changes.csv、正本CSVの値は当時の自治体のままです。浜松市の区再編では区別系列を組み替えず、市全体のみ継続しています。</div>
 <p class="small">出典: 厚生労働省「人口動態調査」確定数（e-Stat経由）。データ: <a href="https://github.com/bon-taira/heibon-data">bon-taira/heibon-data</a></p>"""
         with open(os.path.join(SITE, "datasets", "births", "pref", pc + ".html"), "w", encoding="utf-8") as f:
             f.write(page(f"{pname}の出生数", body, depth=3, script=script))
@@ -425,7 +545,7 @@ redrawDs();
 {diff_bars(total_pairs)}
 <div class="note">合計は47都道府県の値の合計です。原表の「全国」値とは年によって9〜125人の差があります（差の内訳は原典で確認できていないため、ここでは合計の方を使い、そのことを明記しています）。都道府県ごとの実数は、下の表と各都道府県のページで見てください（実数のグラフに都道府県を重ねると、人口の小さい県の線が読めなくなるため、重ね描きは指数のグラフだけにしています）。</div>
 <h2>市区町村の大きさの分布</h2>
-<p class="small">その年の出生数の規模ごとに、市区町村の数を数えたものです。2025年に出生数が10人未満だった市区町村は{dc25[0]+dc25[1]}か所で、2010年の{dc10[0]+dc10[1]}か所から増えています。数える単位は各年の市区町村（政令指定都市は区）で、合併や区の再編のため、自治体の総数は年によって変わります。</p>
+<p class="small">その年の出生数の規模ごとに、市区町村の数を数えたものです。2025年に出生数が10人未満だった市区町村は{dc25[0]+dc25[1]}か所で、2010年の{dc10[0]+dc10[1]}か所から増えています。数える単位は現在の市区町村（政令指定都市は区）で、2010年の値も現在の区域に合わせて合算しています。</p>
 {dist_chart(dc10, dc25)}
 <h2>減り方の速さを比べる（2010年を100とした指数）</h2>
 <p class="small">都道府県にチェックを入れると、47都道府県の合計（灰色）に重ねて表示します。実数の大きさではなく、変化の速さを比べるためのグラフです。実数とあわせて見てください。</p>
@@ -438,7 +558,7 @@ redrawDs();
 <p>定義: このデータセットの出生数は、人口動態調査の確定数で、日本において発生した日本人の出生です（日本における外国人の出生などは含まれません）。都道府県・市区町村への割り振りは、出生した医療機関の所在地ではなく、子の住所によります。詳しい定義と注意点は、リポジトリのデータセット説明をご覧ください。</p>
 <p>ダウンロード: <a href="../../data/births-municipality.csv">births-municipality.csv</a>（縦持ち形式、31,554行）／ 正本: <a href="https://github.com/bon-taira/heibon-data/tree/main/datasets/births-municipality">GitHub のデータセットフォルダ</a>（原ファイルは Release v1.0.0 に収録）</p>
 <p>ライセンス: このデータセット（平凡生活による加工部分）は CC BY 4.0 です。出典として「厚生労働省 人口動態調査（確定数）を、平凡生活が整理」のように元の統計と加工の両方を明記してください。</p>
-<p class="small">検証: 47都道府県×16年＝752件すべてで、市区町村の合計が原表の都道府県合計と一致することを確認済みです。</p>"""
+<p class="small">検証: 47都道府県×16年＝752件すべてで、現在の区域に合算した市区町村の合計が原表の都道府県合計と一致することを確認済みです。合併・市制施行などの組み替え表は reference/area_changes.csv に置き、正本CSVの値は当時の自治体のまま残しています。表示の合算値は当サイトの算出値です。</p>"""
     with open(os.path.join(SITE, "datasets", "births", "index.html"), "w", encoding="utf-8") as f:
         f.write(page("市区町村別の出生数", body, depth=2, script=script))
 
@@ -461,7 +581,7 @@ redrawDs();
 <p>国の統計などの公表データを、市区町村別に整理して置く場所です。記事ではなく「データが置いてある場所」を目指し、1データセットずつ増やしていきます。</p>
 <h2>編集方針</h2>
 <p>・データの正本はCSVとし、GitHubリポジトリ（bon-taira/heibon-data）で公開します。APIの提供終了でデータが見られなくなる事態を避けるためです。<br>
-・合併前の自治体の値は、当時の自治体のまま残します。現在の境界に合わせた合算は「参考系列」として区別します。<br>
+・合併前の自治体の値は、正本CSVでは当時の自治体のまま残します。サイト表示では現在の区域に合わせて合計し、合算した年と内訳を明記します（組み替え表は reference/area_changes.csv）。<br>
 ・訂正した場合は、どの値を・何から何へ・なぜ直したかを履歴に残します。</p>
 <h2>小さい数字の扱い</h2>
 <p>・単年の実数を主役にします。5年合計や移動平均で実数が見えなくなる見せ方はしません。<br>
