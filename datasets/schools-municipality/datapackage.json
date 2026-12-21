@@ -1,7 +1,7 @@
 {
   "name": "schools-municipality",
   "title": "市区町村別 小学校・義務教育学校（学校数・学級数・在籍者数）",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "licenses": [
     {
       "name": "CC-BY-4.0"
