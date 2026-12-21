@@ -43,7 +43,7 @@ WAITING_SERIES = {
     "childcare_all-waiting_children-total-transition_2017": "transition",
     "childcare_all-waiting_children-total-new_2018plus": "new",
 }
-PRESCHOOL_YEARS = list(range(2015, 2027))   # 2015..2026年度 (2021欠測)
+PRESCHOOL_YEARS = list(range(2015, 2027))   # 2015..2026年度
 SCHOOL_YEARS = list(range(2010, 2026))      # 2010..2025年
 FACILITY_YEARS = list(range(2015, 2025))    # 就学前施設数 2015..2024年
 FACILITY_KEYS = {
@@ -1289,7 +1289,7 @@ def main():
 <p class="small">待機児童0人は、需要が満たされた意味ではありません。</p>
 {school_decline_by_size(munis)}
 <h2>補助：人数の全国合計</h2>
-<h3>保育利用者数（4月1日・居住地基準、2015〜2026年度、2021年度は欠測）</h3>
+<h3>保育利用者数（4月1日・居住地基準、2015〜2026年度）</h3>
 {users_nat_chart}
 <h3>待機児童数（4月1日・居住地基準、新要領の2018年度以降）</h3>
 {waiting_nat_chart}
