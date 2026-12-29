@@ -25,6 +25,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATASETS = [
     "schools-municipality",
     "preschool-municipality",
+    "preschool-age-municipality",
     "population-age-municipality",
     "census-child-population-municipality",
 ]

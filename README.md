@@ -11,7 +11,7 @@
 
 ## 使い方
 - データセットごとに `datasets/<id>/` に、data.csv（縦持ち・正本）、datapackage.json（機械向けメタデータ）、README.md（定義・注意・出典）が入っています
-- 施設データセット（schools / preschool / population-age / census-child-population）は正本を正規化した縦持ち（事実表＋系列辞書・地域辞書・注記辞書）で置いています。結合すると16列の縦持ちCSVに完全一致します（`scripts/verify_roundtrip.py` で検証）。結合済み16列版は配布用（都道府県別CSV zip＋全国Parquet、`scripts/build_distribution.py` で生成し GitHub Release 資産として置く想定）です
+- 施設データセット（schools / preschool / preschool-age / population-age / census-child-population）は正本を正規化した縦持ち（事実表＋系列辞書・地域辞書・注記辞書）で置いています。結合すると16列の縦持ちCSVに完全一致します（`scripts/verify_roundtrip.py` で検証）。結合済み16列版は配布用（都道府県別CSV zip＋全国Parquet、`scripts/build_distribution.py` で生成し GitHub Release 資産として置く想定）です
 - 定義の段差は `reference/breaks.csv` をデータとして持ち、サイト表示はそこから作っています
 - 引用の際は各データセットの README にある出典表記例を使ってください
 

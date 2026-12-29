@@ -127,6 +127,7 @@ def collect():
     # Pre-merger breakdown of elementary school counts, for card notes:
     # new_code -> {(component_code, component_name): {year: value}}
     breakdown = defaultdict(lambda: defaultdict(dict))
+    national_age = defaultdict(dict)  # key -> {year: value} (torimatome national)
 
     def remap(row):
         """Rewrite an old municipality code to the current code.
@@ -272,6 +273,32 @@ def collect():
         if all(v is not None for v in vals):
             pref_totals[(pref, "users")][year] = sum(vals)
 
+    # Age-specific companion dataset (preschool-age-municipality).
+    # Torimatome age rows are residence-based (Apr 1); gakkou age rows
+    # are location-based (May 1). They overlap in coverage and are
+    # never summed together on the site.
+    for row in iter_joined_rows("preschool-age-municipality"):
+        row = remap(row)
+        sid = row["series_id"]
+        year = int(row["year"])
+        value = int(row["value"]) if row["value"] != "" else None
+        if row["area_type"] == "national":
+            national_age[sid][year] = value
+            continue
+        key = None
+        if sid.startswith("childcare_all-applicants_age_"):
+            key = "age_applicants_" + sid.split("_age_")[1].split("-")[0]
+        elif sid.startswith("childcare_all-users_age_"):
+            key = "age_users_" + sid.split("_age_")[1].split("-")[0]
+        elif sid.startswith("childcare_all-waiting_children_age_"):
+            key = "age_waiting_" + sid.split("_age_")[1].split("-")[0]
+        elif sid.startswith("kindergarten-enrollment_age_"):
+            key = "kg_age_" + sid.split("_age_")[1].split("-")[0]
+        elif sid.startswith("kodomoen_yoho_renkei-enrollment_age_"):
+            key = "yoho_age_" + sid.split("_age_")[1].split("-")[0]
+        if key:
+            put(row, key)
+
     school_keys = {
         "elementary_school-enrollment-total": "enrollment_elem",
         "compulsory_education_school-enrollment-total": "enrollment_comp",
@@ -328,7 +355,7 @@ def collect():
         m["changes"] = CHANGES_BY_NEW.get(m["area_code"], [])
         m["breakdown"] = {k: dict(sorted(v.items()))
                           for k, v in breakdown.get(m["area_code"], {}).items()}
-    return munis, pref_totals
+    return munis, pref_totals, national_age
 
 
 # ---------- chart helpers ----------
@@ -918,6 +945,49 @@ def change_note_html(m):
     return f'<div class="diff">{"".join(notes)}</div>'
 
 
+
+AGE_ROWS = [("0", "0歳"), ("1", "1歳"), ("2", "2歳"), ("3plus", "3歳以上")]
+
+
+def age_section_html(m):
+    """Age breakdown: childcare applicants/users/waiting 2024-2026
+    (residence, Apr 1) and kindergarten / yoho-renkei enrollment by
+    single age in 2025 (location, May 1). Actual counts only; the two
+    sources overlap and are not summed."""
+    d = m["data"]
+
+    def cell(key, year):
+        v = d.get(key, {}).get(year, [None])[0]
+        return f"{v:,}" if v is not None else "―"
+
+    rows = []
+    for age, label in AGE_ROWS:
+        rows.append(
+            f"<tr><td>{label}</td>"
+            f"<td>{cell('age_applicants_' + age, 2026)}</td>"
+            f"<td>{cell('age_users_' + age, 2024)}</td>"
+            f"<td>{cell('age_users_' + age, 2025)}</td>"
+            f"<td>{cell('age_users_' + age, 2026)}</td>"
+            f"<td>{cell('age_waiting_' + age, 2024)}</td>"
+            f"<td>{cell('age_waiting_' + age, 2025)}</td>"
+            f"<td>{cell('age_waiting_' + age, 2026)}</td></tr>")
+    table = ('<div class="tblwrap"><table class="agetbl"><thead><tr>'
+             "<th>年齢</th><th>申込2026</th><th>利用2024</th><th>利用2025</th>"
+             "<th>利用2026</th><th>待機2024</th><th>待機2025</th><th>待機2026</th>"
+             f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>")
+    kg = "　".join(f"{a}歳 {cell('kg_age_' + a, 2025)}人" for a in ("3", "4", "5"))
+    yoho = "　".join(f"{a}歳 {cell('yoho_age_' + a, 2025)}人"
+                     for a in ("0", "1", "2", "3", "4", "5"))
+    prov = ("2026年度は熊本県データ未確定のため暫定値です。"
+            if m["pref_name"] == "熊本県" else "")
+    return f"""<div class="fac-sec">補助：年齢別（保育は居住地・4月1日、幼稚園・幼保連携型は所在地・5月1日）</div>
+{table}
+<div class="diff">利用は保育所・幼保連携型・幼稚園型等・地域型保育の4類型合計です（特例保育・企業主導型・地方単独事業は含みません）。{prov}</div>
+<div class="diff">幼稚園在園者数（2025年、幼稚園型認定こども園を含む）: {kg}</div>
+<div class="diff">幼保連携型認定こども園在園者数（2025年、1号・2号・3号すべて）: {yoho}</div>
+<div class="diff">保育利用者数と幼稚園・幼保連携型在園者数は対象が重なるため、合計は「就園数」にはなりません。</div>
+"""
+
 def card_html(m):
     d = m["data"]
     users = d.get("users", {})
@@ -1001,6 +1071,7 @@ def card_html(m):
 <div class="diff">申込者数 {esc(applicants)}。利用者数は0〜5歳クラス相当、0〜4歳人口とは年齢幅が違います（割り算はしていません）。</div>
 <div class="fac-sec">補助：待機児童数（4月1日・居住地）</div>
 {waiting_html(m)}
+{age_section_html(m)}
 <div class="fac-sec">補助：小学校（在籍者数）</div>
 {school_chart}
 <div class="big">{esc(diff_text(enroll, reversed(SCHOOL_YEARS)))}</div>
@@ -1070,7 +1141,7 @@ def index_block(el_id, years, pref_series, national, max_v, tick, unit):
 
 
 EXTRA_CSS = """
-.fac-card{content-visibility:auto;contain-intrinsic-size:auto 620px}
+.fac-card{content-visibility:auto;contain-intrinsic-size:auto 820px}
 @media print{.fac-card{content-visibility:visible}}
 .gl{stroke:#e3e7ec;fill:none}
 .gt{font-size:9px;fill:#5c6470;text-anchor:end}
@@ -1087,6 +1158,7 @@ EXTRA_CSS = """
 .numcell{white-space:nowrap}
 .numyear{display:block;font-size:9px;color:var(--mut)}
 .numbreak{color:#b3541e;font-weight:700;align-self:center}
+.agetbl{font-size:11px}.agetbl th,.agetbl td{padding:2px 4px;text-align:right}.agetbl th:first-child,.agetbl td:first-child{text-align:left}
 """
 
 
@@ -1115,7 +1187,7 @@ if(el)showTip(e,el.getAttribute('data-tip'));}});
 
 def main():
     breaks = load_breaks()
-    munis, pref_totals = collect()
+    munis, pref_totals, national_age = collect()
     # Prefecture order/codes from areas.csv
     prefs = []
     with open(os.path.join(ROOT, "reference", "areas.csv"), encoding="utf-8") as f:
@@ -1139,11 +1211,15 @@ def main():
         payload = {
             "prefecture": pname, "prefecture_code": code,
             "preschool_years": PRESCHOOL_YEARS, "school_years": SCHOOL_YEARS,
+            "age_childcare_years": [2024, 2025, 2026],
+            "age_enrollment_year": 2025,
             "breaks": [b for b in breaks],
             "municipalities": [
                 dict({"area_code": m["area_code"], "name": m["name"],
                       "area_type": m["area_type"],
-                      "data": {k: {str(y): v for y, v in vals.items()}
+                      "data": {k: {str(y): v for y, v in vals.items()
+                                   if not (k.startswith(("kg_age_", "yoho_age_"))
+                                           and y != 2025)}
                                for k, vals in m["data"].items()}},
                      **({"area_changes": [{k: v for k, v in c.items() if k != "scope"}
                                           for c in m["changes"]]}
@@ -1248,6 +1324,51 @@ def main():
         ("待機児童数（4月1日・居住地、新要領）", "#CC79A7",
          nat_parts["waiting"])], "人")
 
+    # National age-specific charts (preschool-age-municipality).
+    def nat_age(sid):
+        return national_age.get(sid, {})
+
+    age_users_chart = nat_chart(PRESCHOOL_YEARS, [
+        ("0歳", "#0072B2", nat_age("childcare_all-users_age_0-total")),
+        ("1・2歳", "#D55E00", nat_age("childcare_all-users_age_1_2-total")),
+        ("3歳以上", "#009E73", nat_age("childcare_all-users_age_3plus-total")),
+    ], "人")
+    # Waiting by age: old regime 2015-2016, transition 2017 as a lone
+    # point, new regime 2018 onward (breaks before 2017 and 2018).
+    waiting_age_series = {}
+    for age in ("0", "1_2", "3plus"):
+        merged = {}
+        for regime in ("old_2015_2016", "transition_2017", "new_2018plus"):
+            merged.update(nat_age(
+                f"childcare_all-waiting_children_age_{age}-total-{regime}"))
+        waiting_age_series[age] = merged
+    age_waiting_chart = nat_chart(PRESCHOOL_YEARS, [
+        ("0歳", "#0072B2", waiting_age_series["0"]),
+        ("1・2歳", "#D55E00", waiting_age_series["1_2"]),
+        ("3歳以上", "#009E73", waiting_age_series["3plus"]),
+    ], "人", breaks_before={2017, 2018})
+    # Kindergarten / yoho-renkei enrollment by single age: national =
+    # sum of prefecture rows.
+    def pref_age_sum(key):
+        out = {}
+        for code, pname in prefs:
+            for y, v in pref_totals.get((pname, key), {}).items():
+                out[y] = out.get(y, 0) + v
+        return out
+
+    kg_age_chart = nat_chart(SCHOOL_YEARS, [
+        ("3歳", "#0072B2", pref_age_sum("kg_age_3")),
+        ("4歳", "#D55E00", pref_age_sum("kg_age_4")),
+        ("5歳", "#009E73", pref_age_sum("kg_age_5")),
+    ], "人", breaks_before={2015})
+    yoho_years = list(range(2015, 2026))
+    yoho_colors = ["#0072B2", "#D55E00", "#009E73", "#E69F00", "#CC79A7", "#56B4E9"]
+    yoho_age_chart = nat_chart(yoho_years, [
+        (f"{a}歳", yoho_colors[a], pref_age_sum(f"yoho_age_{a}"))
+        for a in range(6)
+    ], "人")
+
+
     # Index axis: schools measured 66.0-98.8 in 2025 (max 100.3 over the
     # period), so the births-page cap of 120 (ticks of 20) never clamps.
     # Preschool 3-type total measured 78.5-144.1 in 2024 with 3
@@ -1325,6 +1446,19 @@ def main():
 <h3>待機児童数（4月1日・居住地基準、新要領の2018年度以降）</h3>
 {waiting_nat_chart}
 <p class="small">在籍者数の全国・都道府県の推移は、出生数に遅れてくる数字のため<a href="../births/index.html">出生数ページ</a>を見てください。市区町村ごとの在籍者数は各都道府県ページのカードに補助として残しています。</p>
+<h2>補助：年齢別の人数（全国）</h2>
+<p class="small">保育の利用児童数と待機児童数は4月1日・居住地基準で、利用児童数は保育所・幼保連携型認定こども園・幼稚園型認定こども園等・地域型保育事業の4類型合計です（特例保育・企業主導型・地方単独事業は含みません）。2026年度は熊本県データ未確定のため暫定値です。市区町村別の年齢内訳（0歳・1歳・2歳・3歳以上）は2024年度から公表されており、各都道府県ページのカードに2024〜2026年度の実数を置いています。</p>
+<h3>保育利用児童数・年齢区分別（2015〜2026年度）</h3>
+{age_users_chart}
+<h3>待機児童数・年齢区分別（2015〜2026年度、定義の境目で線を切る）</h3>
+{age_waiting_chart}
+<p class="small">待機児童数は2015・2016年度が旧要領、2017年度が新旧混在の移行年（単独の点）、2018年度以降が新要領です。境目をまたぐ増減は計算しません。待機児童0人は、需要が満たされた意味ではありません。</p>
+<h3>幼稚園在園者数・年齢別（5月1日・所在地基準、2010〜2025年）</h3>
+{kg_age_chart}
+<p class="small">幼稚園型認定こども園を含みます。3歳には、本年度に満3歳になって入園した子を含みます。2015年の段差には、幼保連携型認定こども園が幼稚園の集計から分かれた影響が含まれるため、線を切っています。</p>
+<h3>幼保連携型認定こども園在園者数・年齢別（5月1日・所在地基準、2015〜2025年）</h3>
+{yoho_age_chart}
+<p class="small">1号・2号・3号認定のすべてを含みます。保育利用児童数（4月1日・居住地）とは基準日も計上基準も対象も違うため、幼稚園・幼保連携型の在園者数と単純に合計しても「就園数」にはなりません（幼保連携型の2・3号と幼稚園型の2・3号は保育利用児童数にも入っています）。</p>
 <h2>都道府県から見る</h2>
 <p class="small">学校数（2025年）・就学前主要3類型合計（2024年）・保育利用者数（2026年度）・待機児童数（2026年度、新要領）の実数です。都道府県の並びは団体コード順です。</p>
 <div class="tblwrap"><table><thead><tr><th>都道府県</th><th>学校数（校）</th><th>就学前主要3類型（園）</th><th>保育利用者数（人）</th><th>待機児童数（人）</th></tr></thead><tbody>{''.join(pref_rows)}</tbody></table></div>
@@ -1333,7 +1467,7 @@ def main():
 <ul>{break_items}</ul>
 <h2>データについて</h2>
 <p>市区町村の境域の変更については、市制施行・政令指定都市移行（区域不変）は系列をつなぎ、編入合併は合併前の値を現在の市域（2025年時点の境域）で合計して表示しています（合算値は当サイトの算出値です）。組み替え表は <a href="https://github.com/bon-taira/heibon-data/blob/main/reference/area_changes.csv">reference/area_changes.csv</a> に置き、正本CSVの値は当時の自治体のまま残しています。出生数ページにも同じ原則を適用しています（2010年の合併分を含む）。</p>
-<p>正本は正規化した縦持ちCSV（事実表＋系列辞書・地域辞書・注記辞書）で、結合すると16列の縦持ちCSVに完全一致します。配布用に結合済み16列の都道府県別CSV（zip）と全国Parquetを用意します。施設種別・設置者別・学級数・定員などの内訳は、正本データに収録しています（このページのカードには主系列だけを出しています）。企業主導型保育・認可外保育施設、特別支援学校の小学部は含まれていません。</p>
+<p>正本は正規化した縦持ちCSV（事実表＋系列辞書・地域辞書・注記辞書）で、結合すると16列の縦持ちCSVに完全一致します。配布用に結合済み16列の都道府県別CSV（zip）と全国Parquetを用意します。施設種別・設置者別・学級数・定員などの内訳は、正本データに収録しています（このページのカードには主系列だけを出しています）。企業主導型保育・認可外保育施設、特別支援学校の小学部は含まれていません。年齢別の系列は companion データセット preschool-age-municipality（保育の申込・利用・待機の年齢別2024〜2026年度と全国年齢区分2015〜2026年度、幼稚園・幼保連携型の年齢別在園者数）に同じ正規化形式で置き、このページは両データセットから生成しています。</p>
 <p>出典: こども家庭庁「保育所等関連状況取りまとめ」、文部科学省「学校基本調査」、厚生労働省「社会福祉施設等調査」、総務省「住民基本台帳に基づく人口、人口動態及び世帯数調査」、総務省統計局「平成22年国勢調査 都道府県・市区町村別主要統計表」（人口帯分けに使用）を基に平凡生活が加工して作成。ライセンス: 加工部分は CC BY 4.0 です。</p>"""
     with open(os.path.join(SITE, "datasets", "facilities", "index.html"), "w", encoding="utf-8") as f:
         f.write(page("市区町村別の就学前・小学校（施設数）", body, depth=2,

@@ -1,0 +1,6 @@
+{
+  "dataset": "preschool-age-municipality",
+  "joined16_rows": 508095,
+  "joined16_sha256": "cd6a35e0496c8aa72c5a667008f0bd970e23ec347d29e66cf5450e188adab698",
+  "note": "SHA-256 of the joined 16-column CSV reconstructed from the normalized tables must equal joined16_sha256 (scripts/verify_roundtrip.py)."
+}
