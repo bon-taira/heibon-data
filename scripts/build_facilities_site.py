@@ -1450,51 +1450,64 @@ def main():
             if all(v is not None for v in vals24 + vals26):
                 changes[age] = sum(vals26) - sum(vals24)
         pref_age_change[pname] = changes
-        cells = "".join(
-            f"<td>{changes[age]:+,}</td>" if age in changes else "<td>―</td>"
-            for age, _ in AGE_ROWS)
+    # Colored table (red = increase, blue = decrease, alpha by size).
+    _all = [v for ch in pref_age_change.values() for v in ch.values()]
+    _mx = max(abs(min(_all)), abs(max(_all))) if _all else 1
+
+    def _cell(v):
+        if v is None:
+            return "<td>―</td>"
+        alpha = min(abs(v) / _mx, 1) * 0.55
+        rgb = "214,40,40" if v > 0 else "40,90,214" if v < 0 else "0,0,0"
+        return (f'<td style="background:rgba({rgb},{alpha:.2f})">'
+                f"{v:+,}</td>")
+
+    for code, pname in prefs:
+        changes = pref_age_change.get(pname, {})
+        cells = "".join(_cell(changes.get(age)) for age, _ in AGE_ROWS)
         total = sum(changes.values()) if len(changes) == 4 else None
         pref_age_rows.append(
             f'<tr><td><a href="pref/{code}.html">{esc(pname)}</a></td>{cells}'
-            f"<td>{total:+,}</td></tr>" if total is not None else
-            f'<tr><td><a href="pref/{code}.html">{esc(pname)}</a></td>{cells}'
-            "<td>―</td></tr>")
-    # Grouped diverging bars by prefecture (code order, no ranking).
+            f"{_cell(total)}</tr>")
+    # Four diverging bar panels, one per age band (code order, no
+    # ranking, shared vertical scale across panels).
     age_bar_colors = {"0": "#0072B2", "1": "#D55E00", "2": "#E69F00",
                       "3plus": "#009E73"}
     all_changes = [v for ch in pref_age_change.values() for v in ch.values()]
     mx = max(abs(min(all_changes)), abs(max(all_changes))) if all_changes else 1
-    bw, bh, padl, padr, padt, padb = 680, 320, 44, 8, 10, 46
+    bw, bh, padl, padr, padt, padb = 680, 230, 48, 8, 22, 46
     mid = padt + (bh - padt - padb) / 2
     scale = (bh - padt - padb) / 2 / mx
-    group_w = (bw - padl - padr) / 47
-    bar_w = group_w / 4 * 0.8
-    parts = [f'<svg width="100%" viewBox="0 0 {bw} {bh}" role="img">']
-    for frac in (-1, -0.5, 0, 0.5, 1):
-        y = mid - frac * mx * scale
-        parts.append(f'<path class="gl" d="M{padl} {y:.1f}H{bw - padr}"/>')
-        parts.append(f'<text class="gt" x="{padl - 4}" y="{y + 3:.0f}">'
-                     f"{round(frac * mx):,}</text>")
-    for i, (code, pname) in enumerate(prefs):
-        gx = padl + i * group_w
-        for j, (age, label) in enumerate(AGE_ROWS):
+    slot_w = (bw - padl - padr) / 47
+    panels = []
+    for age, label in AGE_ROWS:
+        parts = [f'<svg width="100%" viewBox="0 0 {bw} {bh}" role="img">',
+                 f'<text x="{padl}" y="14" font-size="13" '
+                 f'fill="{age_bar_colors[age]}">{label}</text>']
+        for frac in (-1, -0.5, 0, 0.5, 1):
+            y = mid - frac * mx * scale
+            parts.append(f'<path class="gl" d="M{padl} {y:.1f}H{bw - padr}"/>')
+            parts.append(f'<text class="gt" x="{padl - 4}" y="{y + 3:.0f}">'
+                         f"{round(frac * mx):,}</text>")
+        for i, (code, pname) in enumerate(prefs):
             v = pref_age_change.get(pname, {}).get(age)
-            if v is None:
-                continue
-            x = gx + j * (group_w / 4)
-            y = mid - max(v, 0) * scale
-            hgt = max(abs(v) * scale, 1)
+            gx = padl + i * slot_w
+            if v is not None:
+                y = mid - max(v, 0) * scale
+                hgt = max(abs(v) * scale, 1)
+                parts.append(
+                    f'<rect x="{gx + slot_w * 0.1:.1f}" y="{y:.1f}" '
+                    f'width="{slot_w * 0.8:.1f}" height="{hgt:.1f}" '
+                    f'fill="{age_bar_colors[age]}">'
+                    f"<title>{esc(pname)} {label} {v:+,}人</title></rect>")
+            short = pname.replace("都", "").replace("府", "").replace("県", "")
             parts.append(
-                f'<rect x="{x:.1f}" y="{y:.1f}" width="{bar_w:.1f}" '
-                f'height="{hgt:.1f}" fill="{age_bar_colors[age]}">'
-                f"<title>{esc(pname)} {label} {v:+,}人</title></rect>")
-        short = pname.replace("都", "").replace("府", "").replace("県", "")
-        parts.append(
-            f'<text class="gy" x="{gx + group_w / 2:.1f}" y="{bh - 30}" '
-            f'text-anchor="end" transform="rotate(-60 {gx + group_w / 2:.1f} '
-            f'{bh - 30})">{esc(short)}</text>')
-    parts.append("</svg>")
-    pref_age_chart = "".join(parts)
+                f'<text class="gy" x="{gx + slot_w / 2:.1f}" y="{bh - 30}" '
+                f'text-anchor="end" transform="rotate(-60 '
+                f'{gx + slot_w / 2:.1f} {bh - 30})">{esc(short)}</text>')
+        parts.append("</svg>")
+        panels.append("".join(parts))
+    pref_age_chart = "".join(panels)
     pref_age_legend = "　".join(
         f'<span style="color:{age_bar_colors[age]}">■</span>{label}'
         for age, label in AGE_ROWS)
@@ -1572,7 +1585,7 @@ def main():
 <h2>年齢別・3年間の変化（2024→2026年度）</h2>
 <p class="small">保育利用者数（4類型合計、4月1日・居住地基準）の、2024年度から2026年度への変化です。市区町村別の年齢内訳が公表されているのは2024年度からで、変化はこの3年間分だけです。2026年度は熊本県データ未確定のため暫定値で、熊本県とその市区町村の変化は確定値で動く可能性があります。市区町村ごとの年齢別推移グラフと実数は、各都道府県ページのカードに置いています。</p>
 <h3>都道府県で比べる（年齢別の変化、単位：人）</h3>
-<p class="small">{pref_age_legend}　都道府県の並びは団体コード順で、順位は出しません。棒にカーソルを合わせると実数が出ます。</p>
+<p class="small">{pref_age_legend}　都道府県の並びは団体コード順で、順位は出しません。棒にカーソルを合わせると実数が出ます。下の表は増加を赤、減少を青で塗っています（濃さは変化の大きさ）。</p>
 {pref_age_chart}
 <div class="tblwrap"><table><thead><tr><th>都道府県</th><th>0歳</th><th>1歳</th><th>2歳</th><th>3歳以上</th><th>合計</th></tr></thead><tbody>{''.join(pref_age_rows)}</tbody></table></div>
 <h3>市区町村の変化の分布（年齢別、単位：市区町村数）</h3>
