@@ -979,6 +979,28 @@ def age_section_html(m):
             f"<td>{cell('age_waiting_' + age, 2024)}</td>"
             f"<td>{cell('age_waiting_' + age, 2025)}</td>"
             f"<td>{cell('age_waiting_' + age, 2026)}</td></tr>")
+    def total_cell(prefix, year):
+        vals = [d.get(prefix + age, {}).get(year, [None])[0]
+                for age, _ in AGE_ROWS]
+        return "―" if any(v is None for v in vals) else f"{sum(vals):,}"
+    def total_change():
+        a = [d.get("age_users_" + age, {}).get(2024, [None])[0]
+             for age, _ in AGE_ROWS]
+        b = [d.get("age_users_" + age, {}).get(2026, [None])[0]
+             for age, _ in AGE_ROWS]
+        if any(v is None for v in a + b):
+            return "―"
+        return f"{sum(b) - sum(a):+,}"
+    rows.append(
+        "<tr><td><b>合計</b></td>"
+        f"<td>{total_cell('age_applicants_', 2026)}</td>"
+        f"<td>{total_cell('age_users_', 2024)}</td>"
+        f"<td>{total_cell('age_users_', 2025)}</td>"
+        f"<td>{total_cell('age_users_', 2026)}</td>"
+        f"<td>{total_change()}</td>"
+        f"<td>{total_cell('age_waiting_', 2024)}</td>"
+        f"<td>{total_cell('age_waiting_', 2025)}</td>"
+        f"<td>{total_cell('age_waiting_', 2026)}</td></tr>")
     table = ('<div class="tblwrap"><table class="agetbl"><thead><tr>'
              "<th>年齢</th><th>申込2026</th><th>利用2024</th><th>利用2025</th>"
              "<th>利用2026</th><th>利用の変化2024→2026</th>"
