@@ -1507,6 +1507,24 @@ def main():
                 f'{gx + slot_w / 2:.1f} {bh - 30})">{esc(short)}</text>')
         parts.append("</svg>")
         panels.append("".join(parts))
+    # Municipalities whose total users fell, by prefecture (counts only).
+    def muni_total_change(m):
+        vals = [age_change(m, age) for age, _ in AGE_ROWS]
+        return None if any(v is None for v in vals) else sum(vals)
+    decline_rows = []
+    n_down = n_flat = n_up = 0
+    for code, pname in prefs:
+        chs = [muni_total_change(m) for m in by_pref.get(pname, [])]
+        chs = [c for c in chs if c is not None]
+        down = sum(1 for c in chs if c < 0)
+        flat = sum(1 for c in chs if c == 0)
+        up = sum(1 for c in chs if c > 0)
+        n_down += down; n_flat += flat; n_up += up
+        decline_rows.append(
+            f'<tr><td><a href="pref/{code}.html">{esc(pname)}</a></td>'
+            f"<td>{len(chs):,}</td><td>{down:,}</td><td>{flat:,}</td>"
+            f"<td>{up:,}</td>{_cell(sum(chs))}</tr>")
+    decline_table = "".join(decline_rows)
     pref_age_chart = "".join(panels)
     pref_age_legend = "　".join(
         f'<span style="color:{age_bar_colors[age]}">■</span>{label}'
@@ -1588,6 +1606,9 @@ def main():
 <p class="small">{pref_age_legend}　都道府県の並びは団体コード順で、順位は出しません。棒にカーソルを合わせると実数が出ます。下の表は増加を赤、減少を青で塗っています（濃さは変化の大きさ）。</p>
 {pref_age_chart}
 <div class="tblwrap"><table><thead><tr><th>都道府県</th><th>0歳</th><th>1歳</th><th>2歳</th><th>3歳以上</th><th>合計</th></tr></thead><tbody>{''.join(pref_age_rows)}</tbody></table></div>
+<h3>利用者数が減った市区町村の数（2024年度→2026年度、合計）</h3>
+<p class="small">年齢合計の保育利用者数が2024年度から2026年度に減った市区町村は、全国{n_down:,}市区町村、横ばい{n_flat:,}、増えた市区町村は{n_up:,}です。合計の変化は全国で−58,302人で、年齢別では0歳+1,533人、1歳−11,671人、2歳−21,146人、3歳以上−27,018人です。都道府県の並びは団体コード順で、順位は出しません。率は出さず、市区町村数のまま置いています。</p>
+<div class="tblwrap"><table><thead><tr><th>都道府県</th><th>市区町村数</th><th>減った</th><th>横ばい</th><th>増えた</th><th>合計の変化（人）</th></tr></thead><tbody>{decline_table}</tbody></table></div>
 <h3>市区町村の変化の分布（2024年度→2026年度、年齢別、単位：市区町村数）</h3>
 {age_change_dist}
 <p class="small">政令指定都市は市全体で1件です。変化の大きさは市区町村の規模にもよるため、率ではなく人数の変化のまま置いています。</p>
